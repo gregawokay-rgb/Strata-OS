@@ -1,0 +1,17 @@
+*.o
+*.d
+*.bin
+*.elf
+*.iso
+*.raw
+*.img
+*.log
+*.tar.gz
+venv/
+backups/
+check_backup2/
+check_gui/
+check_stable/
+strata_os/
+iso/
+isodir/
