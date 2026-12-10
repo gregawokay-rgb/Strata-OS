@@ -150,11 +150,10 @@ void kernel_main(unsigned int magic, void *mboot_info) {
     (void)magic;
     (void)mboot_info;
 
-    run_verbose_boot_sequence();
-
     __asm__ __volatile__("cli");
-
     idt_init();
+
+    run_verbose_boot_sequence();
     keyboard_init();
     mouse_init();
 
