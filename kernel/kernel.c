@@ -312,17 +312,18 @@ void kernel_main(unsigned int magic, void *mboot_info) {
             needs_redraw = 1;
         }
         if (blink_bucket != prev_blink_bucket) {
-            prev_blink_bucket = blink_bucket;
+        prev_blink_bucket = blink_bucket;
+        if (!session_is_locked() && terminal_win.visible && !terminal_win.minimized) {
             needs_redraw = 1;
         }
-        if (mouse_x != prev_mouse_x || mouse_y != prev_mouse_y) {
-            prev_mouse_x = mouse_x;
-            prev_mouse_y = mouse_y;
+    }
+    if (mouse_x != prev_mouse_x || mouse_y != prev_mouse_y) {
+        prev_mouse_x = mouse_x;
+        prev_mouse_y = mouse_y;
+        if (dragged_win || resizing_win || (frame_tick % 2u) == 0u) {
             needs_redraw = 1;
         }
-        if (mouse_left_button != prev_mouse_left) {
-            needs_redraw = 1;
-        }
+    }
 
         if (!shutdown_dialog_is_open() && mouse_x >= 0 && mouse_x <= 1920 && mouse_y >= 0 && mouse_y <= 1080) {
             window_t *clicked_icon_win = desktop_update_dragging(mouse_x, mouse_y, mouse_left_button);
