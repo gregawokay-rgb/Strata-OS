@@ -62,7 +62,12 @@ void render_linux_wallpaper(void) {
     if (!fb) return;
     uint32_t pitch = vbe_get_pitch();
 
-    int has_pixels = bg_stage_load_lba(8192u);
+    static int bg_loaded = 0;
+    static int has_pixels = 0;
+    if (!bg_loaded) {
+        has_pixels = bg_stage_load_lba(8192u);
+        bg_loaded = 1;
+    }
     if (!has_pixels) {
         for (int y = 0; y < 1080; y++) {
             uint32_t r = (uint32_t)(12 + (y * 18) / 1080);
