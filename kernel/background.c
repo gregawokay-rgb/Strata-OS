@@ -81,11 +81,13 @@ void render_linux_wallpaper(void) {
         return;
     }
 
-    for (int y = 0; y < 1080; y++) {
-        uint32_t *dst = &fb[(size_t)y * pitch];
-        const uint32_t *src = &bg_stage[(size_t)y * 1920];
-        for (int x = 0; x < 1920; x++) {
-            dst[x] = src[x];
+    if (pitch == 1920u) {
+        memcpy((void *)fb, (const void *)bg_stage, (size_t)1920u * 1080u * sizeof(uint32_t));
+    } else {
+        for (int y = 0; y < 1080; y++) {
+            uint32_t *dst = &fb[(size_t)y * pitch];
+            const uint32_t *row_src = &bg_stage[(size_t)y * 1920];
+            memcpy((void *)dst, (const void *)row_src, (size_t)1920u * sizeof(uint32_t));
         }
     }
 }
