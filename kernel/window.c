@@ -1,5 +1,6 @@
 #include "../include/window.h"
 #include "../include/vbe.h"
+#include "../include/strata_settings.h"
 #include <stdint.h>
 
 void window_create(Window *win, int x, int y, int width, int height, const char *title) {
@@ -25,69 +26,109 @@ void window_create(Window *win, int x, int y, int width, int height, const char 
     win->prev_h = height;
 }
 
-static void win_draw_char(int cx, int cy, char c, unsigned int color, uintptr_t *fb, uint32_t pitch) {
-    static const unsigned char font[128][8] = {
-        ['A'] = {0x18, 0x24, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00},
-        ['B'] = {0x7C, 0x42, 0x42, 0x7C, 0x42, 0x42, 0x7C, 0x00},
-        ['C'] = {0x3C, 0x42, 0x40, 0x40, 0x40, 0x42, 0x3C, 0x00},
-        ['D'] = {0x78, 0x44, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00},
-        ['E'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x7E, 0x00},
-        ['F'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['G'] = {0x3C, 0x42, 0x40, 0x4E, 0x42, 0x42, 0x3C, 0x00},
-        ['H'] = {0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x00},
-        ['I'] = {0x3E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3E, 0x00},
-        ['J'] = {0x02, 0x02, 0x02, 0x02, 0x42, 0x42, 0x3C, 0x00},
-        ['K'] = {0x42, 0x44, 0x48, 0x70, 0x48, 0x44, 0x42, 0x00},
-        ['L'] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7E, 0x00},
-        ['M'] = {0x41, 0x63, 0x55, 0x49, 0x41, 0x41, 0x41, 0x00},
-        ['N'] = {0x42, 0x62, 0x52, 0x4A, 0x46, 0x42, 0x42, 0x00},
-        ['O'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['P'] = {0x7C, 0x42, 0x42, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['Q'] = {0x3C, 0x42, 0x42, 0x42, 0x52, 0x4A, 0x3C, 0x00},
-        ['R'] = {0x7C, 0x42, 0x42, 0x7C, 0x48, 0x44, 0x42, 0x00},
-        ['S'] = {0x3C, 0x42, 0x40, 0x3C, 0x02, 0x42, 0x3C, 0x00},
-        ['T'] = {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['U'] = {0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['V'] = {0x42, 0x42, 0x42, 0x24, 0x24, 0x18, 0x18, 0x00},
-        ['W'] = {0x41, 0x41, 0x41, 0x49, 0x55, 0x63, 0x41, 0x00},
-        ['X'] = {0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x00, 0x00},
-        ['Y'] = {0x42, 0x42, 0x24, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['Z'] = {0x7E, 0x04, 0x08, 0x10, 0x20, 0x40, 0x7E, 0x00},
-        ['\\'] = {0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01, 0x00},
-        ['.'] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x60, 0x00},
-        [':'] = {0x00, 0x24, 0x24, 0x00, 0x24, 0x24, 0x00, 0x00},
-        ['-'] = {0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00},
-        ['0'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['1'] = {0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00},
-        ['2'] = {0x3C, 0x42, 0x02, 0x1C, 0x20, 0x40, 0x7E, 0x00},
-        ['3'] = {0x3C, 0x42, 0x02, 0x1C, 0x02, 0x42, 0x3C, 0x00},
-        ['4'] = {0x08, 0x18, 0x28, 0x48, 0x7E, 0x08, 0x08, 0x00},
-        ['5'] = {0x7E, 0x40, 0x7C, 0x02, 0x02, 0x42, 0x3C, 0x00},
-        ['6'] = {0x3C, 0x40, 0x7C, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['7'] = {0x7E, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00},
-        ['8'] = {0x3C, 0x42, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00},
-        ['9'] = {0x3C, 0x42, 0x42, 0x3E, 0x02, 0x02, 0x3C, 0x00},
-        [' '] = {0},
-    };
+static int isqrt_u32(uint32_t v) {
+    uint32_t res = 0;
+    uint32_t bit = 1U << 30;
+    while (bit > v) bit >>= 2;
+    while (bit != 0) {
+        if (v >= res + bit) {
+            v -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (int)res;
+}
 
-    if (c >= 'a' && c <= 'z') c -= 32;
-    const unsigned char *glyph = font[(unsigned char)c];
+#define MAX_CORNER_R 32
+static int lut_radius = -1;
+static uint8_t corner_lut[MAX_CORNER_R + 1][MAX_CORNER_R + 1][MAX_CORNER_R + 1];
 
-    for (int row = 0; row < 8; row++) {
-        unsigned char line = glyph[row];
-        for (int col = 0; col < 8; col++) {
-            if (line & (1 << (7 - col))) {
-                int px = cx + col;
-                int py = cy + row;
-                if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                    ((uint32_t*)fb)[py * pitch + px] = color;
-                }
+static void ensure_corner_lut(int radius) {
+    if (radius < 1) radius = 1;
+    if (radius > MAX_CORNER_R) radius = MAX_CORNER_R;
+    if (lut_radius == radius) return;
+
+    for (int dy = 0; dy <= radius; dy++) {
+        for (int dx = 0; dx <= radius; dx++) {
+            if (dx == 0 && dy == 0) {
+                corner_lut[radius][dy][dx] = 255;
+                continue;
+            }
+            int dist = isqrt_u32((uint32_t)(dx * dx + dy * dy));
+            int delta16 = (dist - radius) * 16;
+            if (delta16 <= -12) {
+                corner_lut[radius][dy][dx] = 255;
+            } else if (delta16 >= 12) {
+                corner_lut[radius][dy][dx] = 0;
+            } else {
+                int cov = ((12 - delta16) * 255) / 24;
+                if (cov < 0) cov = 0;
+                if (cov > 255) cov = 255;
+                corner_lut[radius][dy][dx] = (uint8_t)cov;
             }
         }
     }
+    lut_radius = radius;
+}
+
+static uint8_t rounded_rect_coverage(int x, int y, int w, int h, int radius) {
+    if (x < 0 || x >= w || y < 0 || y >= h) return 0;
+    if (radius <= 0 || w <= 2 || h <= 2) return 255;
+
+    int r = radius;
+    if (r > MAX_CORNER_R) r = MAX_CORNER_R;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r <= 0) return 255;
+
+    int dx = 0;
+    if (x < r) dx = r - x;
+    else if (x >= w - r) dx = x - (w - 1 - r);
+
+    int dy = 0;
+    if (y < r) dy = r - y;
+    else if (y >= h - r) dy = y - (h - 1 - r);
+
+    if (dx == 0 || dy == 0) return 255;
+
+    ensure_corner_lut(r);
+    if (dx > r) dx = r;
+    if (dy > r) dy = r;
+    return corner_lut[r][dy][dx];
+}
+
+static int control_button_at(int x, int y, int ww, uint32_t *out_color, uint8_t *out_alpha) {
+    if (y < 8 || y > 23) return 0;
+
+    int bx0 = -1;
+    uint32_t base_col = 0;
+
+    if (x >= ww - 25 && x <= ww - 9) {
+        bx0 = ww - 24;
+        base_col = 0xFB7185; /* Close: soft rose */
+    } else if (x >= ww - 43 && x <= ww - 27) {
+        bx0 = ww - 42;
+        base_col = 0xFBBF24; /* Maximize: warm amber */
+    } else if (x >= ww - 61 && x <= ww - 45) {
+        bx0 = ww - 60;
+        base_col = 0x38BDF8; /* Minimize: sky blue */
+    } else {
+        return 0;
+    }
+
+    uint8_t cov = rounded_rect_coverage(x - bx0, y - 9, 15, 14, 6);
+    if (cov == 0) return 0;
+
+    *out_color = base_col;
+    *out_alpha = cov;
+    return 1;
 }
 
 void window_blit(Window *win) {
+    if (!win) return;
     uint32_t *fb = (uint32_t *)vbe_get_framebuffer();
     if (!fb) return;
 
@@ -97,75 +138,83 @@ void window_blit(Window *win) {
     int wy = win->y;
     int ww = win->width;
     int wh = win->height;
+    int radius = strata_settings.corner_radius > 0 ? strata_settings.corner_radius : 8;
 
-    // 1. Render clean, professional XFCE-style drop shadow
-    for (int y = -4; y <= wh + 6; y++) {
+    for (int y = -6; y <= wh + 8; y++) {
         int py = wy + y;
         if (py < 0 || py >= 1080) continue;
-        for (int x = -4; x <= ww + 6; x++) {
+        for (int x = -6; x <= ww + 8; x++) {
             int px = wx + x;
             if (px < 0 || px >= 1920) continue;
 
-            if (x < 0 || x >= ww || y < 0 || y >= wh) {
-                int dx = x < 0 ? -x : (x >= ww ? x - ww + 1 : 0);
-                int dy = y < 0 ? -y : (y >= wh ? y - wh + 1 : 0);
-                int dist = dx > dy ? dx : dy;
-                if (dist <= 6) {
-                    uint32_t *dest = fb + (py * pitch + px);
-                    uint32_t dr = (*dest >> 16) & 0xFF;
-                    uint32_t dg = (*dest >> 8) & 0xFF;
-                    uint32_t db = *dest & 0xFF;
-                    uint32_t sr = dr * (7 - dist) / 8;
-                    uint32_t sg = dg * (7 - dist) / 8;
-                    uint32_t sb = db * (7 - dist) / 8;
-                    *dest = 0xFF000000 | (sr << 16) | (sg << 8) | sb;
+            uint8_t inside = rounded_rect_coverage(x, y, ww, wh, radius);
+            if (inside == 255) continue;
+
+            int dx = 0;
+            if (x < 0) dx = -x;
+            else if (x >= ww) dx = x - ww + 1;
+
+            int dy = 0;
+            if (y < 0) dy = -y;
+            else if (y >= wh) dy = y - wh + 1;
+
+            int dist = dx > dy ? dx : dy;
+            if (dist > 0 && dist <= 8) {
+                uint32_t *dest = fb + (py * pitch + px);
+                int num = (9 - dist) * (9 - dist) * 120;
+                uint8_t shadow_alpha = (uint8_t)(num / 81);
+                uint8_t inv_inside = (uint8_t)(255U - inside);
+                uint8_t eff_alpha = (uint8_t)(((uint32_t)shadow_alpha * inv_inside) / 255U);
+                if (eff_alpha > 0) {
+                    *dest = vbe_blend_pixel(0x020617, *dest, eff_alpha);
                 }
             }
         }
     }
 
-    // 2. Render Window Body & Kali-grade Flat Dark Chrome
-    for (int y = 0; y < wh; y++) {
+    for (int y = -1; y <= wh; y++) {
         int py = wy + y;
         if (py < 0 || py >= 1080) continue;
 
-        for (int x = 0; x < ww; x++) {
+        for (int x = -1; x <= ww; x++) {
             int px = wx + x;
             if (px < 0 || px >= 1920) continue;
 
-            uint32_t color = 0x1E293B; // Deep Kali slate interior
+            uint8_t cov = rounded_rect_coverage(x, y, ww, wh, radius);
+            if (cov == 0) continue;
 
-            // Sharp aesthetic corners
-            if ((y < 3 && (x < 3 - y || x >= ww - (3 - y))) ||
-                (y >= wh - 3 && (x < y - (wh - 4) || x >= ww - (y - (wh - 4))))) {
-                continue;
-            }
+            uint32_t color = 0x1E293B;
+            uint8_t edge_alpha = cov;
 
-            // XFCE 1px Window Border Accent
-            if (x == 0 || x == ww - 1 || y == 0 || y == wh - 1) {
-                color = win->active ? 0x0EA5E9 : 0x475569;
-            }
-            // Flat Kali dark title bar header (28px height)
-            else if (y < 28) {
+            uint8_t inner_cov = rounded_rect_coverage(x - 1, y - 1, ww - 2, wh - 2, radius > 1 ? radius - 1 : 0);
+            if (y < 32) {
                 color = win->active ? 0x0F172A : 0x1E293B;
+                if (y == 31) {
+                    color = win->active ? 0x1D4ED8 : 0x273549;
+                }
+            } else if (inner_cov < 255) {
+                color = win->active ? 0x38BDF8 : 0x334155;
             }
 
-            // Minimalist window action buttons (right-aligned)
-            if (y >= 7 && y <= 21) {
-                if (x >= ww - 24 && x <= ww - 10) color = 0xEF4444;       // Close
-                else if (x >= ww - 42 && x <= ww - 28) color = 0x3B82F6;  // Maximize
-                else if (x >= ww - 60 && x <= ww - 46) color = 0x10B981;  // Minimize
-            }
+            uint32_t *dst = &fb[py * pitch + px];
+            uint32_t base_blended = (edge_alpha == 255) ? (0xFF000000U | color) : vbe_blend_pixel(color, *dst, edge_alpha);
 
-            fb[py * pitch + px] = color;
+            uint32_t btn_col = 0;
+            uint8_t btn_alpha = 0;
+            if (control_button_at(x, y, ww, &btn_col, &btn_alpha)) {
+                uint8_t final_a = (uint8_t)(((uint32_t)btn_alpha * edge_alpha) / 255U);
+                *dst = vbe_blend_pixel(btn_col, base_blended, final_a);
+            } else {
+                *dst = base_blended;
+            }
         }
     }
 
-    // 3. Draw Clean Title Text
-    int title_x = wx + 14;
-    int title_y = wy + 9;
-    for (int i = 0; win->title[i] != '\0' && title_x < wx + ww - 80; i++) {
-        win_draw_char(title_x, title_y, win->title[i], 0xF8FAFC, (uintptr_t*)fb, pitch);
-        title_x += 8;
+    int tx = wx + 14;
+    int ty = wy + 9;
+    int clip_r = wx + ww - 68;
+    for (int i = 0; win->title[i] != '\0'; i++) {
+        if (tx >= clip_r) break;
+        tx += vbe_draw_term_text(tx, ty, win->title[i], 0xF8FAFC, fb, pitch, wx + 4, wy + 2, clip_r, wy + 30);
     }
 }

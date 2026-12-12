@@ -62,7 +62,8 @@ void mouse_init(void) {
 }
 
 void poll_mouse(void) {
-    while (mouse_inb(0x64) & 0x01) {
+    int budget = 64;
+    while (budget-- > 0 && (mouse_inb(0x64) & 0x01)) {
         unsigned char status = mouse_inb(0x64);
         if (!(status & 0x20)) break;
 
@@ -83,6 +84,10 @@ void poll_mouse(void) {
 
             int dx = (int)(signed char)mouse_bytes[1];
             int dy = (int)(signed char)mouse_bytes[2];
+            if (dx > 64) dx = 64;
+            if (dx < -64) dx = -64;
+            if (dy > 64) dy = 64;
+            if (dy < -64) dy = -64;
 
             mouse_x += dx;
             mouse_y -= dy;
@@ -123,6 +128,39 @@ const uint8_t mouse_cursor_bitmap[16][16] = {
     {0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0}
 };
 
+static int cursor_resize_mode = 0; /* 0=default, 1=horiz (<->), 2=vert (^/v), 3=diag */
+
+void mouse_set_resize_mode(int mode) {
+    cursor_resize_mode = mode;
+}
+
+static void draw_resize_glyph(uint32_t *fb, uint32_t pitch, int x, int y, int mode) {
+    static const uint8_t horiz_arrow[11][15] = {
+        {0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},
+        {0,0,0,0,0,0,1,1,1,0,0,0,0,0,0},
+        {0,0,0,0,0,1,0,1,0,1,0,0,0,0,0},
+        {0,0,0,0,1,0,0,1,0,0,1,0,0,0,0},
+        {0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},
+        {0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},
+        {0,0,0,0,0,0,0,1,0,0,0,0,0,0,0},
+        {0,0,0,0,1,0,0,1,0,0,1,0,0,0,0},
+        {0,0,0,0,0,1,0,1,0,1,0,0,0,0,0},
+        {0,0,0,0,0,0,1,1,1,0,0,0,0,0,0},
+        {0,0,0,0,0,0,0,1,0,0,0,0,0,0,0}
+    };
+    (void)mode;
+    for (int r = 0; r < 11; r++) {
+        int py = y + r - 5;
+        if (py < 0 || py >= 1080) continue;
+        for (int c = 0; c < 15; c++) {
+            if (!horiz_arrow[r][c]) continue;
+            int px = x + c - 7;
+            if (px < 0 || px >= 1920) continue;
+            fb[py * pitch + px] = 0x00FFFFFFU;
+        }
+    }
+}
+
 void mouse_draw(void) {
     uint32_t *fb = (uint32_t *)vbe_get_framebuffer();
     if (!fb) return;
@@ -133,6 +171,9 @@ void mouse_draw(void) {
     if (mouse_x > 1920 - CURSOR_WIDTH) mouse_x = 1920 - CURSOR_WIDTH;
     if (mouse_y < 0) mouse_y = 0;
     if (mouse_y > 1080 - CURSOR_HEIGHT) mouse_y = 1080 - CURSOR_HEIGHT;
+    if (cursor_resize_mode != 0) {
+        draw_resize_glyph(fb, pitch, mouse_x + 6, mouse_y + 6, cursor_resize_mode);
+    }
 
     for (int row = 0; row < CURSOR_HEIGHT; row++) {
         for (int col = 0; col < CURSOR_WIDTH; col++) {

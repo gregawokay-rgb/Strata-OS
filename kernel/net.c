@@ -683,6 +683,66 @@ int net_resolve_ipv4(const char *host, uint32_t *out_ip_host) {
     return -1;
 }
 
+static volatile unsigned int icmp_echo_replies = 0;
+
+unsigned int net_get_icmp_echo_replies(void) {
+    return icmp_echo_replies;
+}
+
+int net_send_icmp_echo(uint32_t dst_ip_host, uint8_t ttl, uint16_t ident, uint16_t seq) {
+    uint32_t next_hop = select_next_hop(dst_ip_host);
+    uint8_t dst_mac[ETH_ALEN];
+    if (next_hop == IP_BROADCAST_HOST) {
+        for (int i = 0; i < ETH_ALEN; i++) dst_mac[i] = 0xFFU;
+    } else if (!arp_lookup(next_hop, dst_mac)) {
+        send_arp_request(next_hop);
+        for (int i = 0; i < ARP_POLL_SPINS; i++) {
+            virtio_net_poll();
+            if (arp_lookup(next_hop, dst_mac)) break;
+        }
+        if (!arp_lookup(next_hop, dst_mac)) return -1;
+    }
+
+    int icmp_len = (int)sizeof(struct icmp_hdr) + 8;
+    int ip_total = (int)sizeof(struct ipv4_hdr) + icmp_len;
+    uint8_t frame[sizeof(struct eth_hdr) + 64];
+    if ((int)sizeof(struct eth_hdr) + ip_total > (int)sizeof(frame)) return -1;
+
+    struct eth_hdr *eth = (struct eth_hdr *)frame;
+    struct ipv4_hdr *ip = (struct ipv4_hdr *)(frame + sizeof(struct eth_hdr));
+    struct icmp_hdr *icmp = (struct icmp_hdr *)(frame + sizeof(struct eth_hdr) + sizeof(struct ipv4_hdr));
+    uint8_t *payload = (uint8_t *)icmp + sizeof(struct icmp_hdr);
+
+    for (int i = 0; i < ETH_ALEN; i++) {
+        eth->dst[i] = dst_mac[i];
+        eth->src[i] = local_mac[i];
+    }
+    eth->ethertype = bswap16(ETH_P_IP);
+
+    ip->ihl_version = 0x45U;
+    ip->tos = 0;
+    ip->total_len = bswap16((uint16_t)ip_total);
+    ip->id = bswap16(seq);
+    ip->frag_off = 0;
+    ip->ttl = (ttl == 0U) ? 64U : ttl;
+    ip->protocol = IPPROTO_ICMP;
+    ip->checksum = 0;
+    ip->src_ip = bswap32(local_ip);
+    ip->dst_ip = bswap32(dst_ip_host);
+    ip->checksum = net_checksum16(ip, (int)sizeof(struct ipv4_hdr));
+
+    icmp->type = ICMP_ECHO_REQUEST;
+    icmp->code = 0;
+    icmp->checksum = 0;
+    icmp->id = bswap16(ident);
+    icmp->seq = bswap16(seq);
+    for (int i = 0; i < 8; i++) payload[i] = (uint8_t)('a' + (i & 7));
+    icmp->checksum = net_checksum16(icmp, icmp_len);
+
+    virtio_net_send_packet(frame, (int)sizeof(struct eth_hdr) + ip_total);
+    return 0;
+}
+
 void net_poll(void) {
     virtio_net_poll();
 }
@@ -807,6 +867,9 @@ void net_handle_packet(void *packet, int length) {
 
         if (ip->protocol == IPPROTO_ICMP && l4_len >= (int)sizeof(struct icmp_hdr)) {
             const struct icmp_hdr *icmp = (const struct icmp_hdr *)l4;
+            if (icmp->type == ICMP_ECHO_REPLY) {
+                icmp_echo_replies++;
+            }
             if (icmp->type == ICMP_ECHO_REQUEST && local_ip != 0U) {
                 uint8_t reply[ETH_FRAME_MAX];
                 if (sizeof(struct eth_hdr) + ip_len <= sizeof(reply)) {

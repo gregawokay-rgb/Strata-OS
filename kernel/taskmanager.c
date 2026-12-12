@@ -29,55 +29,16 @@ void taskmanager_handle_click(int mouse_x, int mouse_y) {
     }
 }
 
-static void tm_draw_char(int cx, int cy, char c, unsigned int color, uint32_t *fb, uint32_t pitch, int wx, int wy, int ww, int wh) {
-    static const unsigned char font[128][8] = {
-        ['A'] = {0x18, 0x24, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00},
-        ['B'] = {0x7C, 0x42, 0x42, 0x7C, 0x42, 0x42, 0x7C, 0x00},
-        ['C'] = {0x3C, 0x42, 0x40, 0x40, 0x40, 0x42, 0x3C, 0x00},
-        ['D'] = {0x78, 0x44, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00},
-        ['E'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x7E, 0x00},
-        ['F'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['G'] = {0x3C, 0x42, 0x40, 0x4E, 0x42, 0x42, 0x3C, 0x00},
-        ['H'] = {0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x00},
-        ['I'] = {0x3E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3E, 0x00},
-        ['K'] = {0x42, 0x44, 0x48, 0x70, 0x48, 0x44, 0x42, 0x00},
-        ['L'] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7E, 0x00},
-        ['M'] = {0x41, 0x63, 0x55, 0x49, 0x41, 0x41, 0x41, 0x00},
-        ['N'] = {0x42, 0x62, 0x52, 0x4A, 0x46, 0x42, 0x42, 0x00},
-        ['O'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['P'] = {0x7C, 0x42, 0x42, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['R'] = {0x7C, 0x42, 0x42, 0x7C, 0x48, 0x44, 0x42, 0x00},
-        ['S'] = {0x3C, 0x42, 0x40, 0x3C, 0x02, 0x42, 0x3C, 0x00},
-        ['T'] = {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['U'] = {0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['V'] = {0x42, 0x42, 0x42, 0x24, 0x24, 0x18, 0x18, 0x00},
-        [' '] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
-    };
-
-    if (c >= 'a' && c <= 'z') c -= 32;
-    unsigned char *glyph = (unsigned char *)font[(unsigned char)c];
-
-    for (int row = 0; row < 8; row++) {
-        unsigned char line = glyph[row];
-        for (int col = 0; col < 8; col++) {
-            if (line & (1 << (7 - col))) {
-                int px = cx + col;
-                int py = cy + row;
-                if (px >= wx + 4 && px < wx + ww - 4 && py >= wy + 32 && py < wy + wh - 4) {
-                    if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                        ((uint32_t*)fb)[py * pitch + px] = color;
-                    }
-                }
-            }
-        }
-    }
-}
-
 static void tm_draw_string(int x, int y, const char *str, unsigned int color, uint32_t *fb, uint32_t pitch, int wx, int wy, int ww, int wh) {
-    while (*str) {
-        tm_draw_char(x, y, *str, color, fb, pitch, wx, wy, ww, wh);
-        x += 8;
-        str++;
+    if (!str) return;
+    int cx = x;
+    int clip_x1 = wx + 4;
+    int clip_y1 = wy + 32;
+    int clip_x2 = wx + ww - 4;
+    int clip_y2 = wy + wh - 4;
+    for (int i = 0; str[i] != '\0'; i++) {
+        if (cx >= clip_x2) break;
+        cx += vbe_draw_term_text(cx, y, str[i], color, fb, pitch, clip_x1, clip_y1, clip_x2, clip_y2);
     }
 }
 
@@ -103,13 +64,13 @@ void taskmanager_draw(void) {
         }
     }
 
-    tm_draw_string(wx + 16, wy + 40, "APPLICATIONS", 0x000080, fb, pitch, wx, wy, ww, wh);
-    tm_draw_string(wx + 150, wy + 40, "PROCESSES", 0x555555, fb, pitch, wx, wy, ww, wh);
-    tm_draw_string(wx + ww - 100, wy + 40, "END TASK", 0xCC0000, fb, pitch, wx, wy, ww, wh);
+    tm_draw_string(wx + 16, wy + 39, "Applications", 0x000080, fb, pitch, wx, wy, ww, wh);
+    tm_draw_string(wx + 130, wy + 39, "Processes", 0x555555, fb, pitch, wx, wy, ww, wh);
+    tm_draw_string(wx + ww - 95, wy + 39, "End task", 0xCC0000, fb, pitch, wx, wy, ww, wh);
 
-    tm_draw_string(wx + 16, wy + 70, "IMAGE NAME", 0x555555, fb, pitch, wx, wy, ww, wh);
+    tm_draw_string(wx + 16, wy + 70, "Image name", 0x555555, fb, pitch, wx, wy, ww, wh);
     tm_draw_string(wx + ww - 220, wy + 70, "PID", 0x555555, fb, pitch, wx, wy, ww, wh);
-    tm_draw_string(wx + ww - 140, wy + 70, "STATUS", 0x555555, fb, pitch, wx, wy, ww, wh);
+    tm_draw_string(wx + ww - 140, wy + 70, "Status", 0x555555, fb, pitch, wx, wy, ww, wh);
 
     for (int px = wx + 12; px < wx + ww - 12; px++) {
         if (px >= 0 && px < 1920) ((uint32_t*)fb)[(wy + 90) * pitch + px] = 0xCCCCCC;
@@ -134,7 +95,7 @@ void taskmanager_draw(void) {
                 pid_str[idx] = '\0';
             }
             tm_draw_string(wx + ww - 220, row_y, pid_str, 0x000000, fb, pitch, wx, wy, ww, wh);
-            tm_draw_string(wx + ww - 140, row_y, "RUNNING", 0x008000, fb, pitch, wx, wy, ww, wh);
+            tm_draw_string(wx + ww - 140, row_y, "Running", 0x008000, fb, pitch, wx, wy, ww, wh);
             row_y += 24;
             displayed_count++;
         }
@@ -142,15 +103,15 @@ void taskmanager_draw(void) {
 
     if (displayed_count == 0) {
         if (terminal_win.visible) {
-            tm_draw_string(wx + 16, row_y, "TERMINAL.ELF", 0x000000, fb, pitch, wx, wy, ww, wh);
+            tm_draw_string(wx + 16, row_y, "terminal.elf", 0x000000, fb, pitch, wx, wy, ww, wh);
             tm_draw_string(wx + ww - 220, row_y, "1", 0x000000, fb, pitch, wx, wy, ww, wh);
-            tm_draw_string(wx + ww - 140, row_y, "RUNNING", 0x008000, fb, pitch, wx, wy, ww, wh);
+            tm_draw_string(wx + ww - 140, row_y, "Running", 0x008000, fb, pitch, wx, wy, ww, wh);
             row_y += 24;
         }
         if (filemanager_win.visible) {
-            tm_draw_string(wx + 16, row_y, "FILEMGR.ELF", 0x000000, fb, pitch, wx, wy, ww, wh);
+            tm_draw_string(wx + 16, row_y, "filemgr.elf", 0x000000, fb, pitch, wx, wy, ww, wh);
             tm_draw_string(wx + ww - 220, row_y, "2", 0x000000, fb, pitch, wx, wy, ww, wh);
-            tm_draw_string(wx + ww - 140, row_y, "RUNNING", 0x008000, fb, pitch, wx, wy, ww, wh);
+            tm_draw_string(wx + ww - 140, row_y, "Running", 0x008000, fb, pitch, wx, wy, ww, wh);
             row_y += 24;
         }
     }

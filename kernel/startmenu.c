@@ -1,14 +1,43 @@
 #include <stdint.h>
 #include "../include/window.h"
 #include "../include/vbe.h"
+#include "../include/session.h"
 
 extern void shutdown_dialog_open(void);
+extern void bring_to_front(int win_idx);
+extern void register_window(Window *win);
+extern Window *notepad_spawn(const char *filename, const char *content);
+extern Window terminal_win;
+extern Window taskmgr_win;
+extern Window about_win;
+extern Window *window_list[];
+extern int total_windows;
 
 static int menu_open = 0;
 static const int MENU_X = 6;
 static const int MENU_Y = 30;
 static const int MENU_W = 220;
 static const int MENU_H = 280;
+
+static void open_menu_window(Window *win) {
+    if (!win) return;
+    int idx = -1;
+    for (int i = 0; i < total_windows; i++) {
+        if (window_list[i] == win) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == -1) {
+        register_window(win);
+        idx = total_windows - 1;
+    }
+    win->minimized = 0;
+    win->visible = 1;
+    if (idx >= 0) {
+        bring_to_front(idx);
+    }
+}
 
 void start_menu_toggle(void) {
     menu_open = !menu_open;
@@ -88,22 +117,26 @@ void start_menu_draw(void) {
     int mh = MENU_H;
 
     for (int y = my; y < my + mh; y++) {
+        if (y < 0 || y >= 1080) continue;
+        uint32_t *row = fb + (size_t)y * pitch;
         for (int x = mx; x < mx + mw; x++) {
-            fb[y * pitch + x] = 0xC0C0C0;
+            if (x >= 0 && x < 1920) row[x] = 0xC0C0C0;
+        }
+        if (y >= my + 2 && y < my + mh - 2) {
+            for (int x = mx + 2; x < mx + 26; x++) {
+                if (x >= 0 && x < 1920) row[x] = 0x800000;
+            }
         }
     }
     for (int x = mx; x < mx + mw; x++) {
-        fb[my * pitch + x] = 0xFFFFFF;
-        fb[(my + mh - 1) * pitch + x] = 0x404040;
+        if (x < 0 || x >= 1920) continue;
+        if (my >= 0 && my < 1080) fb[(size_t)my * pitch + x] = 0xFFFFFF;
+        if (my + mh - 1 >= 0 && my + mh - 1 < 1080) fb[(size_t)(my + mh - 1) * pitch + x] = 0x404040;
     }
     for (int y = my; y < my + mh; y++) {
-        fb[y * pitch + mx] = 0xFFFFFF;
-        fb[y * pitch + (mx + mw - 1)] = 0x404040;
-    }
-    for (int y = my + 2; y < my + mh - 2; y++) {
-        for (int x = mx + 2; x < mx + 26; x++) {
-            fb[y * pitch + x] = 0x800000;
-        }
+        if (y < 0 || y >= 1080) continue;
+        if (mx >= 0 && mx < 1920) fb[(size_t)y * pitch + mx] = 0xFFFFFF;
+        if (mx + mw - 1 >= 0 && mx + mw - 1 < 1920) fb[(size_t)y * pitch + (mx + mw - 1)] = 0x404040;
     }
     draw_menu_text(mx + 7, my + 120, "S\nT\nR\nA\nT\nA", fb, pitch);
 
@@ -172,8 +205,21 @@ void start_menu_handle_click(int mx, int my) {
     if (!menu_open) return;
     if (mx >= MENU_X && mx <= MENU_X + MENU_W && my >= MENU_Y && my <= MENU_Y + MENU_H) {
         int rel_y = my - MENU_Y;
-        if (rel_y >= 210 && rel_y < 265) {
-            shutdown_dialog_open();
+        if (rel_y >= 10 && rel_y < 60) {
+            open_menu_window(&terminal_win);
+        } else if (rel_y >= 60 && rel_y < 110) {
+            open_menu_window(&taskmgr_win);
+        } else if (rel_y >= 110 && rel_y < 160) {
+            Window *np = notepad_spawn("UNTITLED.TXT", "");
+            open_menu_window(np);
+        } else if (rel_y >= 160 && rel_y < 210) {
+            open_menu_window(&about_win);
+        } else if (rel_y >= 210 && rel_y < 265) {
+            if (session_has_role(STRATA_ROLE_ROOT)) {
+                shutdown_dialog_open();
+            } else {
+                session_deny("System shutdown requires root");
+            }
         }
     }
 }

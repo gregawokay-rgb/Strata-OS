@@ -21,6 +21,7 @@ typedef enum {
 
 typedef struct task {
     int id;
+    unsigned long run_ticks;
     task_state_t state;
     cpu_regs_t regs;
     unsigned long kernel_stack[1024];
@@ -31,5 +32,6 @@ void scheduler_init(void);
 int task_create(void (*entry_point)(void));
 void yield(void);
 void schedule(void);
+task_t* get_task_pool(void);
 
 #endif

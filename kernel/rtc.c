@@ -33,6 +33,15 @@ static void rtc_read_raw(unsigned char *sec, unsigned char *min, unsigned char *
     *status_b = get_rtc_register(0x0B);
 }
 
+static void rtc_read_date_raw(unsigned char *day, unsigned char *month, unsigned char *year, unsigned char *century, unsigned char *status_b) {
+    while (rtc_is_updating()) {}
+    *day = get_rtc_register(0x07);
+    *month = get_rtc_register(0x08);
+    *year = get_rtc_register(0x09);
+    *century = get_rtc_register(0x32);
+    *status_b = get_rtc_register(0x0B);
+}
+
 void rtc_get_time(int *hours, int *minutes, int *seconds) {
     if (!hours || !minutes || !seconds) return;
 
@@ -67,4 +76,33 @@ void rtc_get_time(int *hours, int *minutes, int *seconds) {
     *seconds = (int)sec_bin;
     *minutes = (int)min_bin;
     *hours = (int)hr_bin;
+}
+
+void rtc_get_date(int *year, int *month, int *day) {
+    if (!year || !month || !day) return;
+
+    unsigned char d1, mo1, y1, c1, b1;
+    unsigned char d2, mo2, y2, c2, b2;
+
+    rtc_read_date_raw(&d1, &mo1, &y1, &c1, &b1);
+    do {
+        d2 = d1;
+        mo2 = mo1;
+        y2 = y1;
+        c2 = c1;
+        b2 = b1;
+        rtc_read_date_raw(&d1, &mo1, &y1, &c1, &b1);
+    } while (d1 != d2 || mo1 != mo2 || y1 != y2 || c1 != c2 || b1 != b2);
+
+    unsigned char is_binary = (b2 & 0x04) != 0;
+    int d_bin = (int)bcd_to_bin(d2, is_binary);
+    int m_bin = (int)bcd_to_bin(mo2, is_binary);
+    int y_bin = (int)bcd_to_bin(y2, is_binary);
+    int c_bin = (int)bcd_to_bin(c2, is_binary);
+
+    int full_year = (c_bin >= 19 && c_bin <= 21) ? (c_bin * 100 + y_bin) : (2000 + y_bin);
+
+    *day = d_bin;
+    *month = m_bin;
+    *year = full_year;
 }

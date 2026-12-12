@@ -31,6 +31,10 @@ kernel/switch.o: kernel/switch.s
 	$(NASM) -f elf64 kernel/switch.s -o kernel/switch.o
 
 # Dedicated 1920x1080 wallpaper rule with R/B channel swap
+login_bg.raw: True_Strata_Login.png
+	@echo "[CONVERT] Converting True_Strata_Login.png to raw BGRA 1920x1080..."
+	@python3 -c "from PIL import Image; img = Image.open('True_Strata_Login.png').resize((1920, 1080)).convert('RGBA'); r, g, b, a = img.split(); open('login_bg.raw', 'wb').write(Image.merge('RGBA', (b, g, r, a)).tobytes())"
+
 wallpaper.raw: wallpaper.png
 	@echo "[CONVERT] Converting wallpaper.png to raw BGRA 1920x1080 via Python..."
 	@python3 -c "import sys, subprocess; exec(\"try:\n    from PIL import Image\nexcept ImportError:\n    subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'pillow', '--quiet', '--user'])\n    from PIL import Image\nimg = Image.open('wallpaper.png').resize((1920,1080)).convert('RGBA')\nr, g, b, a = img.split()\nimg = Image.merge('RGBA', (b, g, r, a))\nopen('wallpaper.raw', 'wb').write(img.tobytes())\")"
@@ -54,13 +58,13 @@ kernel/%.o: kernel/%.c
 
 OBJS = kernel/entry.o kernel/isr.o kernel/switch.o \
        kernel/background.o kernel/compositor.o browser.o computer.o recycle.o kernel/notepad.o kernel/terminal.o \
-       kernel/desktop.o kernel/disk.o kernel/elf.o kernel/fat.o kernel/fs.o \
+       kernel/desktop.o kernel/disk.o kernel/elf.o kernel/spk.o kernel/fat.o kernel/fs.o \
        kernel/gui.o kernel/idt.o kernel/kernel.o kernel/keyboard.o kernel/memory.o \
-       kernel/mouse.o kernel/net.o kernel/net_stack.o kernel/process.o kernel/rtc.o kernel/scheduler.o \
+       kernel/mouse.o kernel/net.o kernel/net_stack.o kernel/process.o kernel/ipc.o kernel/rtc.o kernel/scheduler.o \
        kernel/shell.o kernel/shutdown_dialog.o kernel/socket.o kernel/startmenu.o kernel/taskbar.o \
        kernel/taskmanager.o kernel/usermode.o kernel/vbe.o \
        kernel/vga.o kernel/window.o kernel/sound.o kernel/paging.o kernel/about.o kernel/acpi.o \
-       kernel/filemanager.o kernel/settings.o kernel/boot_log.o \
+       kernel/filemanager.o kernel/settings.o kernel/session.o kernel/boot_log.o \
        kernel/browser.o kernel/pci.o kernel/virtio_net.o kernel/http.o kernel/usb.o \
        settings.o notepad.o terminal.o taskmgr.o
 
@@ -74,12 +78,13 @@ kernel.bin: kernel.elf
 	@echo "[OBJCOPY] Converting kernel.elf to flat binary..."
 	@objcopy -O binary -R .note -R .comment kernel.elf kernel.bin
 
-disk.img: boot/boot.bin kernel.bin wallpaper.raw
+disk.img: boot/boot.bin kernel.bin wallpaper.raw login_bg.raw
 	@echo "[IMG] Initializing 32MB disk image with bootloader, kernel, and wallpaper..."
 	@dd if=/dev/zero of=disk.img bs=1M count=32 2>/dev/null
 	@dd if=boot/boot.bin of=disk.img bs=512 count=1 conv=notrunc 2>/dev/null
 	@dd if=kernel.bin of=disk.img bs=512 seek=1 conv=notrunc 2>/dev/null
 	@dd if=wallpaper.raw of=disk.img bs=512 seek=8192 conv=notrunc 2>/dev/null
+	@dd if=login_bg.raw of=disk.img bs=512 seek=24576 conv=notrunc 2>/dev/null
 
 clean:
 	@echo "[CLN] Removing all build binaries and artifacts..."
@@ -87,8 +92,36 @@ clean:
 
 run: all
 	@echo "[RUN] Booting Strata OS natively via 1920x1080 QEMU display..."
-	@qemu-system-x86_64 -serial stdio -cpu max -boot c -drive file=disk.img,format=raw -m 512M -vga std -net nic,model=virtio -net user
+	@qemu-system-x86_64 \
+		-machine q35,pcspk-audiodev=snd0 \
+		-audiodev pa,id=snd0 \
+		-cpu max \
+		-smp 4 \
+		-m 4G \
+		-vga std \
+		-device qemu-xhci \
+		-device usb-tablet \
+		-boot c \
+		-device piix3-ide,id=ide0 \
+		-drive id=disk0,file=disk.img,format=raw,if=none \
+		-device ide-hd,drive=disk0,bus=ide0.0 \
+		-net nic,model=virtio \
+		-net user \
+		-rtc base=localtime \
+		-serial stdio
 
 kernel/idt.o: kernel/idt.c
 	@echo "[CC]  $(CC) $(CFLAGS) -mgeneral-regs-only -c $< -o $@"
 	@$(CC) $(CFLAGS) -mgeneral-regs-only -c $< -o $@
+
+test: all
+	@echo "[TEST] Running headless QEMU serial boot check..."
+	@timeout 5s qemu-system-x86_64 \
+		-machine q35 \
+		-cpu max \
+		-smp 2 \
+		-m 1G \
+		-display none \
+		-serial stdio \
+		-drive file=disk.img,format=raw,if=ide \
+		-no-reboot || true

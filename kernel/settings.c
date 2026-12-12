@@ -1,100 +1,152 @@
 #include <stdint.h>
 #include "../include/window.h"
 #include "../include/vbe.h"
+#include "../include/strata_settings.h"
+#include "../include/session.h"
+
+#define SETTINGS_FILE_NAME "SETTINGS.CFG"
+#define SETTINGS_MAGIC     0x53544E47U /* "STNG" */
+
+typedef struct {
+uint32_t magic;
+int compact_terminal;
+int corner_radius;
+int show_status_hints;
+} PersistedSettings;
 
 extern Window settings_win;
+extern void query_weather_for_country(const char *location_query);
+extern int fs_read_file(const char *filename, unsigned char *buffer, int max_size);
+extern int fs_write_file(const char *filename, const unsigned char *buffer, int size);
 
-static void settings_draw_char(int cx, int cy, char c, uint32_t color, uint32_t *fb, uint32_t pitch) {
-    static const unsigned char font[128][8] = {
-        ['A'] = {0x18, 0x24, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00},
-        ['B'] = {0x7C, 0x42, 0x42, 0x7C, 0x42, 0x42, 0x7C, 0x00},
-        ['C'] = {0x3C, 0x42, 0x40, 0x40, 0x40, 0x42, 0x3C, 0x00},
-        ['D'] = {0x78, 0x44, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00},
-        ['E'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x7E, 0x00},
-        ['F'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['G'] = {0x3C, 0x42, 0x40, 0x4E, 0x42, 0x42, 0x3C, 0x00},
-        ['H'] = {0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x00},
-        ['I'] = {0x3E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3E, 0x00},
-        ['J'] = {0x02, 0x02, 0x02, 0x02, 0x42, 0x42, 0x3C, 0x00},
-        ['K'] = {0x42, 0x44, 0x48, 0x70, 0x48, 0x44, 0x42, 0x00},
-        ['L'] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7E, 0x00},
-        ['M'] = {0x41, 0x63, 0x55, 0x49, 0x41, 0x41, 0x41, 0x00},
-        ['N'] = {0x42, 0x62, 0x52, 0x4A, 0x46, 0x42, 0x42, 0x00},
-        ['O'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['P'] = {0x7C, 0x42, 0x42, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['Q'] = {0x3C, 0x42, 0x42, 0x42, 0x52, 0x4A, 0x3C, 0x00},
-        ['R'] = {0x7C, 0x42, 0x42, 0x7C, 0x48, 0x44, 0x42, 0x00},
-        ['S'] = {0x3C, 0x42, 0x40, 0x3C, 0x02, 0x42, 0x3C, 0x00},
-        ['T'] = {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['U'] = {0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['V'] = {0x42, 0x42, 0x42, 0x24, 0x24, 0x18, 0x18, 0x00},
-        ['W'] = {0x41, 0x41, 0x41, 0x49, 0x55, 0x63, 0x41, 0x00},
-        ['X'] = {0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x00, 0x00},
-        ['Y'] = {0x42, 0x42, 0x24, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['Z'] = {0x7E, 0x04, 0x08, 0x10, 0x20, 0x40, 0x7E, 0x00},
-        ['0'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['1'] = {0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00},
-        ['2'] = {0x3C, 0x42, 0x02, 0x1C, 0x20, 0x40, 0x7E, 0x00},
-        ['3'] = {0x3C, 0x42, 0x02, 0x1C, 0x02, 0x42, 0x3C, 0x00},
-        ['4'] = {0x08, 0x18, 0x28, 0x48, 0x7E, 0x08, 0x08, 0x00},
-        ['5'] = {0x7E, 0x40, 0x7C, 0x02, 0x02, 0x42, 0x3C, 0x00},
-        ['6'] = {0x3C, 0x40, 0x7C, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['7'] = {0x7E, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00},
-        ['8'] = {0x3C, 0x42, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00},
-        ['9'] = {0x3C, 0x42, 0x42, 0x3E, 0x02, 0x02, 0x3C, 0x00},
-        [':'] = {0x00, 0x24, 0x24, 0x00, 0x24, 0x24, 0x00, 0x00},
-        [' '] = {0},
-    };
+StrataSettings strata_settings = {
+.compact_terminal = 1,
+.corner_radius = 8,
+.show_status_hints = 1
+};
 
-    if (c >= 'a' && c <= 'z') c -= 32;
-    if ((unsigned char)c >= 128) return;
-    const unsigned char *glyph = font[(unsigned char)c];
-    for (int row = 0; row < 8; row++) {
-        unsigned char line = glyph[row];
-        for (int col = 0; col < 8; col++) {
-            if (line & (1 << (7 - col))) {
-                int px = cx + col;
-                int py = cy + row;
-                if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                    fb[py * pitch + px] = color;
-                }
-            }
-        }
+static void apply_default_settings(void) {
+strata_settings.compact_terminal = 1;
+strata_settings.corner_radius = 8;
+strata_settings.show_status_hints = 1;
+}
+
+static int sanitize_corner_radius(int r) {
+if (r <= 4) return 4;
+if (r >= 12) return 12;
+return 8;
+}
+
+static void strata_settings_save(void) {
+PersistedSettings cfg;
+cfg.magic = SETTINGS_MAGIC;
+cfg.compact_terminal = strata_settings.compact_terminal ? 1 : 0;
+cfg.corner_radius = sanitize_corner_radius(strata_settings.corner_radius);
+cfg.show_status_hints = strata_settings.show_status_hints ? 1 : 0;
+
+(void)fs_write_file(SETTINGS_FILE_NAME, (const unsigned char *)&cfg, (int)sizeof(cfg));
+}
+
+void strata_settings_init(void) {
+apply_default_settings();
+
+PersistedSettings cfg;
+int n = fs_read_file(SETTINGS_FILE_NAME, (unsigned char *)&cfg, (int)sizeof(cfg));
+if (n == (int)sizeof(cfg) && cfg.magic == SETTINGS_MAGIC) {
+    strata_settings.compact_terminal = cfg.compact_terminal ? 1 : 0;
+    strata_settings.corner_radius = sanitize_corner_radius(cfg.corner_radius);
+    strata_settings.show_status_hints = cfg.show_status_hints ? 1 : 0;
+}
+}
+
+static void settings_draw_text(int x, int y, const char *str, uint32_t color, uint32_t *fb, uint32_t pitch) {
+if (!str) return;
+int cx = x;
+for (int i = 0; str[i] != '\0'; i++) {
+    cx += vbe_draw_term_text(cx, y, str[i], color, fb, pitch, 0, 0, 1920, 1080);
+}
+}
+
+static void draw_toggle_pill(int x, int y, int w, int h, int active, uint32_t *fb, uint32_t pitch) {
+uint32_t bg = active ? 0x0EA5E9 : 0x334155;
+for (int py = y; py < y + h; py++) {
+    if (py < 0 || py >= 1080) continue;
+    for (int px = x; px < x + w; px++) {
+        if (px < 0 || px >= 1920) continue;
+        uint8_t a = 255;
+        if ((px == x || px == x + w - 1) && (py == y || py == y + h - 1)) a = 90;
+        fb[py * pitch + px] = vbe_blend_pixel(bg, fb[py * pitch + px], a);
     }
+}
 }
 
 void settings_draw(void) {
-    uint32_t *fb = vbe_get_framebuffer();
-    if (!fb || !settings_win.visible) return;
-    uint32_t pitch = vbe_get_pitch();
+uint32_t *fb = vbe_get_framebuffer();
+if (!fb || !settings_win.visible || settings_win.minimized) return;
+uint32_t pitch = vbe_get_pitch();
 
-    int wx = settings_win.x;
-    int wy = settings_win.y;
-    int ww = settings_win.width;
-    int wh = settings_win.height;
+int wx = settings_win.x;
+int wy = settings_win.y;
+int ww = settings_win.width;
+int wh = settings_win.height;
 
-    for (int y = wy + 25; y < wy + wh; y++) {
-        for (int x = wx + 1; x < wx + ww - 1; x++) {
+for (int y = wy + 28; y < wy + wh - 2; y++) {
+    for (int x = wx + 2; x < wx + ww - 2; x++) {
+        if (x >= 0 && x < 1920 && y >= 0 && y < 1080) {
             fb[y * pitch + x] = 0x0F172A;
         }
     }
+}
 
-    const char *title = "STRATA OS SETTINGS";
-    int tx = wx + 20;
-    int ty = wy + 45;
-    for (int i = 0; title[i] != '\0'; i++) {
-        settings_draw_char(tx + (i * 8), ty, title[i], 0xF8FAFC, fb, pitch);
-    }
+settings_draw_text(wx + 20, wy + 40, "System preferences", 0xF8FAFC, fb, pitch);
+settings_draw_text(wx + 20, wy + 58, "Changes save automatically to SETTINGS.CFG.", 0x94A3B8, fb, pitch);
 
-    const char *status = "THE ENGINE IS ACTIVE";
-    int sx = wx + 20;
-    int sy = wy + 90;
-    for (int i = 0; status[i] != '\0'; i++) {
-        settings_draw_char(sx + (i * 8), sy, status[i], 0x38BDF8, fb, pitch);
-    }
+settings_draw_text(wx + 20, wy + 96, "Terminal line spacing", 0xE2E8F0, fb, pitch);
+draw_toggle_pill(wx + 250, wy + 90, 144, 24, strata_settings.compact_terminal, fb, pitch);
+settings_draw_text(wx + 264, wy + 96, strata_settings.compact_terminal ? "Compact (14px)" : "Relaxed (18px)", 0xFFFFFF, fb, pitch);
+
+settings_draw_text(wx + 20, wy + 134, "Window corner radius", 0xE2E8F0, fb, pitch);
+draw_toggle_pill(wx + 250, wy + 128, 144, 24, 1, fb, pitch);
+const char *rad_label = "8px smooth";
+if (strata_settings.corner_radius <= 4) rad_label = "4px crisp";
+else if (strata_settings.corner_radius >= 12) rad_label = "12px soft";
+settings_draw_text(wx + 264, wy + 134, rad_label, 0xFFFFFF, fb, pitch);
+
+settings_draw_text(wx + 20, wy + 172, "Weather widget", 0xE2E8F0, fb, pitch);
+draw_toggle_pill(wx + 250, wy + 166, 144, 24, 0, fb, pitch);
+settings_draw_text(wx + 264, wy + 172, "Refresh now", 0x38BDF8, fb, pitch);
 }
 
 void settings_handle_click(int mx, int my) {
-    (void)mx;
-    (void)my;
+if (!settings_win.visible || settings_win.minimized) return;
+
+int wx = settings_win.x;
+int wy = settings_win.y;
+
+if (mx >= wx + 250 && mx <= wx + 394 && my >= wy + 90 && my <= wy + 114) {
+    if (!session_has_role(STRATA_ROLE_ADMIN)) {
+        session_deny("Changing terminal spacing requires admin");
+        return;
+    }
+    strata_settings.compact_terminal = !strata_settings.compact_terminal;
+    strata_settings_save();
+    return;
+}
+
+if (mx >= wx + 250 && mx <= wx + 394 && my >= wy + 128 && my <= wy + 152) {
+    if (!session_has_role(STRATA_ROLE_ADMIN)) {
+        session_deny("Changing corner radius requires admin");
+        return;
+    }
+    if (strata_settings.corner_radius <= 4) strata_settings.corner_radius = 8;
+    else if (strata_settings.corner_radius < 12) strata_settings.corner_radius = 12;
+    else strata_settings.corner_radius = 4;
+    strata_settings_save();
+    return;
+}
+
+if (mx >= wx + 250 && mx <= wx + 394 && my >= wy + 166 && my <= wy + 190) {
+    query_weather_for_country("Canterbury");
+    return;
+}
 }

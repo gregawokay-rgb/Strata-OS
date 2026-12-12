@@ -396,7 +396,7 @@ void virtio_net_send_packet(void *packet_data, int length) {
         if (tx_last_used != used->idx) break;
         __asm__ __volatile__("pause");
     }
-    while (tx_last_used != used->idx) {
-        tx_last_used++;
+    if (tx_last_used != used->idx) {
+        tx_last_used = used->idx;
     }
 }

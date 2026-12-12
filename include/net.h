@@ -19,6 +19,9 @@
 void net_driver_init(void);
 void net_stack_init(void);
 void net_poll(void);
+int net_send_icmp_echo(uint32_t dst_ip_host, uint8_t ttl, uint16_t ident, uint16_t seq);
+unsigned int net_get_icmp_echo_replies(void);
+
 void virtio_net_send_packet(void *packet_data, int length);
 void send_arp_request(unsigned int target_ip);
 void send_icmp_echo_request(unsigned int dest_ip);

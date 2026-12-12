@@ -43,12 +43,14 @@ void scheduler_init(void) {
     pit_init();
     for (int i = 0; i < MAX_TASKS; i++) {
         task_pool[i].id = 0;
+        task_pool[i].run_ticks = 0;
         task_pool[i].state = TASK_TERMINATED;
         task_pool[i].next = 0;
     }
 
     task_pool[0].id = next_task_id++;
     task_pool[0].state = TASK_RUNNING;
+    task_pool[0].run_ticks = 1;
     current_task = &task_pool[0];
 
     terminal_print("[Scheduler] Multitasking engine & context switcher initialized.\n");
@@ -105,6 +107,7 @@ void schedule(void) {
         if (candidate->state == TASK_READY && candidate != prev) {
             current_task = candidate;
             current_task->state = TASK_RUNNING;
+            current_task->run_ticks++;
             if (prev->state == TASK_RUNNING) {
                 prev->state = TASK_READY;
             }

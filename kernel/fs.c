@@ -1,4 +1,5 @@
 #include "../include/terminal.h"
+#include "../include/session.h"
 
 extern void disk_read_sector(unsigned int lba, unsigned char *buffer);
 extern void disk_read_sectors(unsigned int start_lba, unsigned char *buffer, int sector_count);
@@ -153,11 +154,15 @@ int fs_read_file(const char *filename, unsigned char *buffer, int max_size) {
 
 int fs_write_file(const char *filename, const unsigned char *buffer, int size) {
     if (!filename || !buffer || size < 0) return -1;
+    if (!session_has_role(STRATA_ROLE_ADMIN)) {
+        session_deny("File write requires admin role");
+        return -1;
+    }
 
     for (int i = 0; i < MAX_FILES; i++) {
         if (file_table[i].used) {
             if (filenames_match(file_table[i].name, filename)) {
-                int clamped = size < MAX_FILE_SIZE ? size : MAX_FILE_SIZE;
+                int clamped = size < (MAX_FILE_SIZE - 1) ? size : (MAX_FILE_SIZE - 1);
                 file_table[i].size = clamped;
                 for (int k = 0; k < clamped; k++) {
                     file_table[i].data[k] = (char)buffer[k];
@@ -179,7 +184,7 @@ int fs_write_file(const char *filename, const unsigned char *buffer, int size) {
             }
             file_table[i].name[j] = '\0';
 
-            int clamped = size < MAX_FILE_SIZE ? size : MAX_FILE_SIZE;
+            int clamped = size < (MAX_FILE_SIZE - 1) ? size : (MAX_FILE_SIZE - 1);
             file_table[i].size = clamped;
             for (int k = 0; k < clamped; k++) {
                 file_table[i].data[k] = (char)buffer[k];
@@ -194,6 +199,10 @@ int fs_write_file(const char *filename, const unsigned char *buffer, int size) {
 
 int fs_rename_file(const char *old_name, const char *new_name) {
     if (!old_name || !new_name) return -1;
+    if (!session_has_role(STRATA_ROLE_ADMIN)) {
+        session_deny("File rename requires admin role");
+        return -1;
+    }
 
     for (int i = 0; i < MAX_FILES; i++) {
         if (file_table[i].used) {
@@ -240,4 +249,24 @@ int fs_get_file_info(int index, char *name_buf, int *size_out) {
         }
     }
     return 0;
+}
+
+int fs_delete_file(const char *filename) {
+    if (!filename) return -1;
+    if (!session_has_role(STRATA_ROLE_ADMIN)) {
+        session_deny("File delete requires admin role");
+        return -1;
+    }
+
+    for (int i = 0; i < MAX_FILES; i++) {
+        if (file_table[i].used && filenames_match(file_table[i].name, filename)) {
+            file_table[i].used = 0;
+            file_table[i].name[0] = '\0';
+            file_table[i].size = 0;
+            file_table[i].data[0] = '\0';
+            fs_flush_table();
+            return 0;
+        }
+    }
+    return -1;
 }

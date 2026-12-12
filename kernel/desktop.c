@@ -9,6 +9,8 @@ extern Window filemanager_win;
 extern Window settings_win;
 extern Window browser_win;
 extern Window about_win;
+extern Window* notepad_spawn(const char *filename, const char *content);
+extern void bring_to_front_ptr(Window *target);
 extern int http_get_request(const char *host, const char *path, char *out_buf, int max_len);
 extern int http_fetch_live_date_and_place(char *date_buf, int date_max, char *place_buf, int place_max);
 
@@ -20,9 +22,9 @@ extern unsigned char _binary_terminal_raw_start[];
 extern unsigned char _binary_taskmgr_raw_start[];
 extern unsigned char _binary_browser_raw_start[];
 
-char global_weather_text[64] = "CANTERBURY  8 C  CLOUDY";
-char global_live_date_text[64] = "DATE: SYNCING...";
-char global_live_place_text[64] = "PLACE: SYNCING...";
+char global_weather_text[64] = "Canterbury  8 C  Cloudy";
+char global_live_date_text[64] = "Date: Syncing...";
+char global_live_place_text[64] = "Place: Syncing...";
 
 void query_weather_for_country(const char *location_query) {
     char path[64];
@@ -60,96 +62,81 @@ typedef struct {
     int x, y;
     Window *win;
     unsigned char *raw_data;
+    int is_notepad;
 } DesktopIcon;
 
 static DesktopIcon icons[] = {
-    { "MY COMPUTER", 40, 30, &filemanager_win, _binary_computer_raw_start },
-    { "TASK MGR", 40, 140, &taskmgr_win, _binary_taskmgr_raw_start },
-    { "SETTINGS", 40, 250, &settings_win, _binary_settings_raw_start },
-    { "RECYCLE BIN", 40, 360, 0, _binary_recycle_raw_start },
-    { "NOTEPAD", 40, 470, 0, _binary_notepad_raw_start },
-    { "TERMINAL", 40, 580, &terminal_win, _binary_terminal_raw_start },
-    { "BROWSER", 40, 690, &browser_win, _binary_browser_raw_start }
+    { "My Computer", 44, 38,  &filemanager_win, _binary_computer_raw_start, 0 },
+    { "Task Mgr",    44, 148, &taskmgr_win,     _binary_taskmgr_raw_start,  0 },
+    { "Settings",    44, 258, &settings_win,    _binary_settings_raw_start, 0 },
+    { "Recycle",     44, 368, 0,                _binary_recycle_raw_start,  0 },
+    { "Notepad",     44, 478, 0,                _binary_notepad_raw_start,  1 },
+    { "Terminal",    44, 588, &terminal_win,    _binary_terminal_raw_start, 0 },
+    { "Browser",     44, 698, &browser_win,     _binary_browser_raw_start,  0 }
 };
 #define NUM_ICONS (sizeof(icons) / sizeof(icons[0]))
 
 static int dragged_icon = -1;
 static int icon_off_x = 0;
 static int icon_off_y = 0;
+static int last_clicked_icon = -1;
+static unsigned int last_icon_click_tick = 0;
+static unsigned int desktop_tick = 0;
 
-static void desktop_draw_char(int cx, int cy, char c, unsigned int color, uint32_t *fb, uint32_t pitch) {
-    if ((unsigned char)c == 248U) { 
-        for (int dy = 1; dy <= 3; dy++) {
-            for (int dx = 2; dx <= 4; dx++) {
-                int px = cx + dx;
-                int py = cy + dy;
-                if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                    fb[py * pitch + px] = color;
-                }
+static void icon_bounds(const DesktopIcon *ic, int *out_l, int *out_t, int *out_r, int *out_b, int *out_text_x) {
+    int ix = ic->x;
+    int iy = ic->y;
+    static int cached_w[16];
+    static int cached_init = 0;
+    int idx = (int)(ic - icons);
+    int text_w = 0;
+    if (idx >= 0 && idx < 16) {
+        if (!cached_init) {
+            for (unsigned int k = 0; k < NUM_ICONS && k < 16; k++) {
+                cached_w[k] = vbe_measure_smooth_string(icons[k].name, 1);
             }
+            cached_init = 1;
         }
-        return;
+        text_w = cached_w[idx];
+    } else {
+        text_w = vbe_measure_smooth_string(ic->name, 1);
     }
+    int text_x = ix + 16 - (text_w / 2);
+    if (text_x < 4) text_x = 4;
 
-    static const unsigned char font[128][8] = {
-        ['A'] = {0x18, 0x24, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00},
-        ['B'] = {0x7C, 0x42, 0x42, 0x7C, 0x42, 0x42, 0x7C, 0x00},
-        ['C'] = {0x3C, 0x42, 0x40, 0x40, 0x40, 0x42, 0x3C, 0x00},
-        ['D'] = {0x78, 0x44, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00},
-        ['E'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x7E, 0x00},
-        ['F'] = {0x7E, 0x40, 0x40, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['G'] = {0x3C, 0x42, 0x40, 0x4E, 0x42, 0x42, 0x3C, 0x00},
-        ['H'] = {0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x00},
-        ['I'] = {0x3E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x3E, 0x00},
-        ['J'] = {0x02, 0x02, 0x02, 0x02, 0x42, 0x42, 0x3C, 0x00},
-        ['K'] = {0x42, 0x44, 0x48, 0x70, 0x48, 0x44, 0x42, 0x00},
-        ['L'] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7E, 0x00},
-        ['M'] = {0x41, 0x63, 0x55, 0x49, 0x41, 0x41, 0x41, 0x00},
-        ['N'] = {0x42, 0x62, 0x52, 0x4A, 0x46, 0x42, 0x42, 0x00},
-        ['O'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['P'] = {0x7C, 0x42, 0x42, 0x7C, 0x40, 0x40, 0x40, 0x00},
-        ['Q'] = {0x3C, 0x42, 0x42, 0x42, 0x52, 0x4A, 0x3C, 0x00},
-        ['R'] = {0x7C, 0x42, 0x42, 0x7C, 0x48, 0x44, 0x42, 0x00},
-        ['S'] = {0x3C, 0x42, 0x40, 0x3C, 0x02, 0x42, 0x3C, 0x00},
-        ['T'] = {0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['U'] = {0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['V'] = {0x42, 0x42, 0x42, 0x24, 0x24, 0x18, 0x18, 0x00},
-        ['W'] = {0x41, 0x41, 0x41, 0x49, 0x55, 0x63, 0x41, 0x00},
-        ['X'] = {0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x00, 0x00},
-        ['Y'] = {0x42, 0x42, 0x24, 0x18, 0x18, 0x18, 0x18, 0x00},
-        ['Z'] = {0x7E, 0x04, 0x08, 0x10, 0x20, 0x40, 0x7E, 0x00},
-        ['0'] = {0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['1'] = {0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00},
-        ['2'] = {0x3C, 0x42, 0x02, 0x1C, 0x20, 0x40, 0x7E, 0x00},
-        ['3'] = {0x3C, 0x42, 0x02, 0x1C, 0x02, 0x42, 0x3C, 0x00},
-        ['4'] = {0x08, 0x18, 0x28, 0x48, 0x7E, 0x08, 0x08, 0x00},
-        ['5'] = {0x7E, 0x40, 0x7C, 0x02, 0x02, 0x42, 0x3C, 0x00},
-        ['6'] = {0x3C, 0x40, 0x7C, 0x42, 0x42, 0x42, 0x3C, 0x00},
-        ['7'] = {0x7E, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x00},
-        ['8'] = {0x3C, 0x42, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00},
-        ['9'] = {0x3C, 0x42, 0x42, 0x3E, 0x02, 0x02, 0x3C, 0x00},
-        [':'] = {0x00, 0x24, 0x24, 0x00, 0x24, 0x24, 0x00, 0x00},
-        [' '] = {0},
-    };
+    int l = (ix < text_x ? ix : text_x) - 4;
+    int r = ((ix + 32) > (text_x + text_w) ? (ix + 32) : (text_x + text_w)) + 4;
+    int t = iy - 2;
+    int b = iy + 52;
 
-    if (c >= 'a' && c <= 'z') c -= 32;
-    if ((unsigned char)c >= 128) return;
-    const unsigned char *glyph = font[(unsigned char)c];
-    for (int row = 0; row < 8; row++) {
-        unsigned char line = glyph[row];
-        for (int col = 0; col < 8; col++) {
-            if (line & (1 << (7 - col))) {
-                int px = cx + col;
-                int py = cy + row;
-                if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                    fb[py * pitch + px] = color;
-                }
-            }
+    if (out_l) *out_l = l;
+    if (out_t) *out_t = t;
+    if (out_r) *out_r = r;
+    if (out_b) *out_b = b;
+    if (out_text_x) *out_text_x = text_x;
+}
+
+static Window* launch_icon_window(DesktopIcon *ic) {
+    if (!ic) return 0;
+    if (ic->is_notepad) {
+        Window *nw = notepad_spawn("notes.txt", "Strata os notepad\n");
+        if (nw) {
+            nw->visible = 1;
+            nw->minimized = 0;
+            bring_to_front_ptr(nw);
         }
+        return nw;
     }
+    if (ic->win) {
+        ic->win->visible = 1;
+        ic->win->minimized = 0;
+        bring_to_front_ptr(ic->win);
+    }
+    return ic->win;
 }
 
 void desktop_draw_icons(void) {
+    desktop_tick++;
     static int initialized = 0;
     if (!initialized) {
         initialized = 1;
@@ -177,14 +164,14 @@ void desktop_draw_icons(void) {
         query_weather_for_country(weather_loc);
         if (f_date[0] != '\0' || f_place[0] != '\0') {
             if (f_date[0] != '\0') {
-                int k = 0; const char *p = "DATE: ";
+                int k = 0; const char *p = "Date: ";
                 while (p[k] && k < 63) { global_live_date_text[k] = p[k]; k++; }
                 int d = 0;
                 while (f_date[d] && k < 63) { global_live_date_text[k++] = f_date[d++]; }
                 global_live_date_text[k] = '\0';
             }
             if (f_place[0] != '\0') {
-                int k = 0; const char *p = "PLACE: ";
+                int k = 0; const char *p = "Place: ";
                 while (p[k] && k < 63) { global_live_place_text[k] = p[k]; k++; }
                 int j = 0;
                 while (f_place[j] && k < 63) { global_live_place_text[k++] = f_place[j++]; }
@@ -202,113 +189,88 @@ void desktop_draw_icons(void) {
     for (unsigned int i = 0; i < NUM_ICONS; i++) {
         int ix = icons[i].x;
         int iy = icons[i].y;
-
-        int len = 0;
-        while (icons[i].name[len] != '\0') len++;
-        int text_w = len * 8;
-        int text_x = ix + 16 - (text_w / 2);
-
-        int box_l = (ix < text_x ? ix : text_x) - 4;
-        int box_r = ((ix + 32) > (text_x + text_w) ? (ix + 32) : (text_x + text_w)) + 4;
-        int box_t = iy - 2;
-        int box_b = iy + 46;
+        int box_l, box_t, box_r, box_b, text_x;
+        icon_bounds(&icons[i], &box_l, &box_t, &box_r, &box_b, &text_x);
 
         int hovered = (mouse_x >= box_l && mouse_x <= box_r && mouse_y >= box_t && mouse_y <= box_b);
         if (hovered) {
-            for (int y = box_t; y <= box_b; y++) {
-                for (int x = box_l; x <= box_r; x++) {
-                    if (x >= 0 && x < 1920 && y >= 0 && y < 1080) {
-                        uint32_t *dest = fb + (y * pitch + x);
-                        uint32_t r = (((*dest >> 16) & 0xFF) * 3 + 59) / 4;
-                        uint32_t g = (((*dest >> 8) & 0xFF) * 3 + 130) / 4;
-                        uint32_t b = ((*dest & 0xFF) * 3 + 246) / 4;
-                        *dest = 0xFF000000 | (r << 16) | (g << 8) | b;
+            int x0 = box_l < 0 ? 0 : box_l;
+            int x1 = box_r >= 1920 ? 1919 : box_r;
+            int y0 = box_t < 0 ? 0 : box_t;
+            int y1 = box_b >= 1080 ? 1079 : box_b;
+            const uint32_t h_alpha = 84U;
+            const uint32_t h_inv = 255U - h_alpha;
+            const uint32_t h_r = 0x3BU;
+            const uint32_t h_g = 0x82U;
+            const uint32_t h_b = 0xF6U;
+            for (int y = y0; y <= y1; y++) {
+                uint32_t *row = fb + (size_t)y * pitch;
+                for (int x = x0; x <= x1; x++) {
+                    uint32_t bg = row[x];
+                    uint32_t pr = h_r * h_alpha + ((bg >> 16) & 0xFFU) * h_inv;
+                    uint32_t pg = h_g * h_alpha + ((bg >> 8) & 0xFFU) * h_inv;
+                    uint32_t pb = h_b * h_alpha + (bg & 0xFFU) * h_inv;
+                    uint32_t r = (pr + 1U + (pr >> 8)) >> 8;
+                    uint32_t g = (pg + 1U + (pg >> 8)) >> 8;
+                    uint32_t b = (pb + 1U + (pb >> 8)) >> 8;
+                    row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+
+        const uint32_t *raw32 = (const uint32_t *)icons[i].raw_data;
+        if (raw32) {
+            int ry_start = iy < 0 ? -iy : 0;
+            int ry_end = iy + 32 > 1080 ? 1080 - iy : 32;
+            int rx_start = ix < 0 ? -ix : 0;
+            int rx_end = ix + 32 > 1920 ? 1920 - ix : 32;
+
+            for (int ry = ry_start; ry < ry_end; ry++) {
+                uint32_t *dest_row = fb + (size_t)(iy + ry) * pitch + ix;
+                const uint32_t *src_row = raw32 + (size_t)ry * 32;
+                for (int rx = rx_start; rx < rx_end; rx++) {
+                    uint32_t pixel = src_row[rx];
+                    uint32_t a = (pixel >> 24) & 0xFFU;
+                    if (a > 10U) {
+                        uint32_t *dest = &dest_row[rx];
+                        *dest = vbe_blend_pixel(pixel & 0x00FFFFFFU, *dest, (uint8_t)a);
                     }
                 }
             }
         }
 
-        // Draw Icon Bitmap
-        unsigned char *raw = icons[i].raw_data;
-        for (int ry = 0; ry < 32; ry++) {
-            for (int rx = 0; rx < 32; rx++) {
-                int px = ix + rx;
-                int py = iy + ry;
-                if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                    uint32_t pixel = *((uint32_t*)(raw + (ry * 32 + rx) * 4));
-                    uint32_t a = (pixel >> 24) & 0xFF;
-                    if (a > 10) {
-                        uint32_t r = (pixel >> 16) & 0xFF;
-                        uint32_t g = (pixel >> 8) & 0xFF;
-                        uint32_t b = pixel & 0xFF;
-
-                        if (a == 255) {
-                            fb[py * pitch + px] = 0xFF000000 | (r << 16) | (g << 8) | b;
-                        } else {
-                            uint32_t *dest = fb + (py * pitch + px);
-                            uint32_t dr = (*dest >> 16) & 0xFF;
-                            uint32_t dg = (*dest >> 8) & 0xFF;
-                            uint32_t db = *dest & 0xFF;
-
-                            uint32_t final_r = (r * a + dr * (255 - a)) / 255;
-                            uint32_t final_g = (g * a + dg * (255 - a)) / 255;
-                            uint32_t final_b = (b * a + db * (255 - a)) / 255;
-
-                            *dest = 0xFF000000 | (final_r << 16) | (final_g << 8) | final_b;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Draw Icon Text Label Below
-        for (int c = 0; icons[i].name[c] != '\0'; c++) {
-            desktop_draw_char(text_x + (c * 8), iy + 34, icons[i].name[c], 0xFFFFFF, fb, pitch);
-        }
+        vbe_draw_smooth_string(text_x, iy + 34, icons[i].name, 1, 0xFFFFFF, fb, pitch, 0, 28, 1920, 1036);
     }
 
-    // --- BOTTOM-LEFT WEATHER WIDGET (Global Live Data) ---
     int wx = 30;
-    int wy = 940;
+    int wy = 930;
 
-    for (int y = wy; y < wy + 56; y++) {
-        for (int x = wx; x < wx + 340; x++) {
-            if (x >= 0 && x < 1920 && y >= 0 && y < 1080) {
-                uint32_t *dest = fb + (y * pitch + x);
-                uint32_t dr = (*dest >> 16) & 0xFF;
-                uint32_t dg = (*dest >> 8) & 0xFF;
-                uint32_t db = *dest & 0xFF;
-                uint32_t r = (dr * 2 + 15) / 3;
-                uint32_t g = (dg * 2 + 23) / 3;
-                uint32_t b = (db * 2 + 42) / 3;
-                *dest = 0xFF000000 | (r << 16) | (g << 8) | b;
-            }
+    int w_x0 = wx < 0 ? 0 : wx;
+    int w_x1 = wx + 360 > 1920 ? 1920 : wx + 360;
+    int w_y0 = wy < 0 ? 0 : wy;
+    int w_y1 = wy + 68 > 1080 ? 1080 : wy + 68;
+    const uint32_t w_alpha = 168U;
+    const uint32_t w_inv = 255U - w_alpha;
+    const uint32_t w_r = 0x0FU;
+    const uint32_t w_g = 0x17U;
+    const uint32_t w_b = 0x2AU;
+    for (int y = w_y0; y < w_y1; y++) {
+        uint32_t *row = fb + (size_t)y * pitch;
+        for (int x = w_x0; x < w_x1; x++) {
+            uint32_t bg = row[x];
+            uint32_t pr = w_r * w_alpha + ((bg >> 16) & 0xFFU) * w_inv;
+            uint32_t pg = w_g * w_alpha + ((bg >> 8) & 0xFFU) * w_inv;
+            uint32_t pb = w_b * w_alpha + (bg & 0xFFU) * w_inv;
+            uint32_t r = (pr + 1U + (pr >> 8)) >> 8;
+            uint32_t g = (pg + 1U + (pg >> 8)) >> 8;
+            uint32_t b = (pb + 1U + (pb >> 8)) >> 8;
+            row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
         }
     }
 
-    int tx = wx + 14;
-    int ty = wy + 8;
-    for (int c = 0; global_weather_text[c] != '\0'; c++) {
-        char ch = global_weather_text[c];
-        if (ch == 'C' && c > 1 && global_weather_text[c-1] >= '0' && global_weather_text[c-1] <= '9' && global_weather_text[c-2] == ' ') {
-            desktop_draw_char(tx, ty, 248, 0x38BDF8, fb, pitch);
-            tx += 8;
-            desktop_draw_char(tx, ty, 'C', 0xF8FAFC, fb, pitch);
-        } else {
-            desktop_draw_char(tx, ty, ch, 0xF8FAFC, fb, pitch);
-        }
-        tx += 8;
-    }
-    int dx = wx + 14, dy = wy + 22;
-    for (int c = 0; global_live_date_text[c] != '\0'; c++) {
-        desktop_draw_char(dx, dy, global_live_date_text[c], 0x93C5FD, fb, pitch);
-        dx += 8;
-    }
-    int px = wx + 14, py = wy + 36;
-    for (int c = 0; global_live_place_text[c] != '\0'; c++) {
-        desktop_draw_char(px, py, global_live_place_text[c], 0x86EFAC, fb, pitch);
-        px += 8;
-    }
+    vbe_draw_smooth_string(wx + 14, wy + 5, global_weather_text, 1, 0xF8FAFC, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
+    vbe_draw_smooth_string(wx + 14, wy + 24, global_live_date_text, 1, 0x93C5FD, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
+    vbe_draw_smooth_string(wx + 14, wy + 43, global_live_place_text, 1, 0x86EFAC, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
 }
 
 Window* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down) {
@@ -318,18 +280,22 @@ Window* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down) {
     if (mouse_down && !prev_down) {
         dragged_icon = -1;
         for (unsigned int i = 0; i < NUM_ICONS; i++) {
-            int ix = icons[i].x;
-            int iy = icons[i].y;
-            int box_l = ix - 4;
-            int box_r = ix + 36;
-            int box_t = iy - 2;
-            int box_b = iy + 46;
+            int box_l, box_t, box_r, box_b;
+            icon_bounds(&icons[i], &box_l, &box_t, &box_r, &box_b, 0);
 
             if (mouse_x >= box_l && mouse_x <= box_r && mouse_y >= box_t && mouse_y <= box_b) {
-                dragged_icon = i;
-                icon_off_x = mouse_x - ix;
-                icon_off_y = mouse_y - iy;
-                target_win = icons[i].win;
+                dragged_icon = (int)i;
+                icon_off_x = mouse_x - icons[i].x;
+                icon_off_y = mouse_y - icons[i].y;
+
+                if (last_clicked_icon == (int)i && (desktop_tick - last_icon_click_tick) < 50) {
+                    target_win = launch_icon_window(&icons[i]);
+                    last_clicked_icon = -1;
+                } else {
+                    last_clicked_icon = (int)i;
+                    last_icon_click_tick = desktop_tick;
+                    target_win = icons[i].win;
+                }
                 break;
             }
         }
@@ -337,9 +303,9 @@ Window* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down) {
         if (dragged_icon != -1) {
             icons[dragged_icon].x = mouse_x - icon_off_x;
             icons[dragged_icon].y = mouse_y - icon_off_y;
-            if (icons[dragged_icon].x < 0) icons[dragged_icon].x = 0;
+            if (icons[dragged_icon].x < 8) icons[dragged_icon].x = 8;
             if (icons[dragged_icon].x > 1880) icons[dragged_icon].x = 1880;
-            if (icons[dragged_icon].y < 0) icons[dragged_icon].y = 0;
+            if (icons[dragged_icon].y < 28) icons[dragged_icon].y = 28;
             if (icons[dragged_icon].y > 950) icons[dragged_icon].y = 950;
         }
     } else {

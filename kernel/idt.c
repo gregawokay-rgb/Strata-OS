@@ -39,13 +39,58 @@ void idt_set_gate(unsigned char num, unsigned long base, unsigned short sel, uns
     idt[num].zero = 0;
 }
 
+static void write_hex64_backend(uint64_t val, int to_terminal) {
+    static const char hex[] = "0123456789ABCDEF";
+    char buf[19];
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (int i = 0; i < 16; i++) {
+        buf[2 + i] = hex[(val >> ((15 - i) * 4)) & 0xFU];
+    }
+    buf[18] = '\0';
+
+    if (to_terminal) {
+        terminal_print(buf);
+    } else {
+        serial_write_str(buf);
+    }
+}
+
+static void panic_emit_str(const char *s) {
+    serial_write_str(s);
+    terminal_print(s);
+}
+
+static void panic_emit_hex64(uint64_t val) {
+    write_hex64_backend(val, 0);
+    write_hex64_backend(val, 1);
+}
+
 void cpu_exception_handler(void) {
     uint64_t cr2_val = 0;
-    __asm__ __volatile__("mov %%cr2, %0" : "=r"(cr2_val));
-    (void)cr2_val;
+    uint64_t rip_val = 0;
+    uint64_t cs_val = 0;
+    uint64_t rsp_val = 0;
+    uint64_t *frame = (uint64_t *)__builtin_frame_address(0);
 
-    serial_write_str("\n[PANIC] Unhandled CPU exception! Halting.\n");
-    terminal_print("\n[PANIC] Unhandled CPU exception! Halting.\n");
+    __asm__ __volatile__("mov %%cr2, %0" : "=r"(cr2_val));
+
+    /* Frame pointer points to saved RBP; [frame + 1] is return RIP */
+    if (frame) {
+        rip_val = frame[1];
+        cs_val = frame[2];
+        rsp_val = frame[4];
+    }
+
+    panic_emit_str("\n[PANIC] Unhandled CPU exception!\n  RIP=");
+    panic_emit_hex64(rip_val);
+    panic_emit_str(" CS=");
+    panic_emit_hex64(cs_val);
+    panic_emit_str("\n  RSP=");
+    panic_emit_hex64(rsp_val);
+    panic_emit_str(" CR2=");
+    panic_emit_hex64(cr2_val);
+    panic_emit_str("\nHalting.\n");
 
     while (1) {
         __asm__ __volatile__("cli; hlt");
