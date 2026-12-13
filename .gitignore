@@ -12,3 +12,7 @@ venv/
 *.o
 build/
 out/
+*.tar.gz
+*.zip
+check_backup*/
+check_gui/
