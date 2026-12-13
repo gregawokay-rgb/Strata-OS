@@ -206,13 +206,10 @@ static void parse_url_parts(const char *url, char *host_out, int host_max, char 
         p += 7;
     }
     int h = 0;
-    while (*p != '\0' && *p != '/' && *p != ':' && h < host_max - 1) {
+    while (*p != '\0' && *p != '/' && h < host_max - 1) {
         host_out[h++] = *p++;
     }
     host_out[h] = '\0';
-    if (*p == ':') {
-        while (*p != '\0' && *p != '/') p++;
-    }
     int k = 0;
     if (*p == '/') {
         while (*p != '\0' && k < path_max - 1) {
@@ -224,28 +221,80 @@ static void parse_url_parts(const char *url, char *host_out, int host_max, char 
     path_out[k] = '\0';
 }
 
+static int extract_host_and_port(char *host_buf, int host_cap, int default_port) {
+    int port = default_port;
+    int colon = -1;
+    for (int i = 0; host_buf[i]; i++) {
+        if (host_buf[i] == ':') {
+            colon = i;
+            break;
+        }
+    }
+    if (colon >= 0) {
+        int p = 0;
+        for (int j = colon + 1; host_buf[j]; j++) {
+            char ch = host_buf[j];
+            if (ch < '0' || ch > '9') {
+                p = 0;
+                break;
+            }
+            p = p * 10 + (ch - '0');
+            if (p > 65535) {
+                p = 0;
+                break;
+            }
+        }
+        if (p > 0) port = p;
+        if (colon < host_cap) host_buf[colon] = '\0';
+    }
+    return port;
+}
+
+static void format_port_status(char *dst, int cap, const char *prefix, int port) {
+    int i = 0;
+    while (prefix[i] && i < cap - 1) {
+        dst[i] = prefix[i];
+        i++;
+    }
+    char digits[12];
+    int dlen = 0;
+    int val = port > 0 ? port : 80;
+    while (val > 0 && dlen < 11) {
+        digits[dlen++] = (char)('0' + (val % 10));
+        val /= 10;
+    }
+    for (int j = dlen - 1; j >= 0 && i < cap - 1; j--) {
+        dst[i++] = digits[j];
+    }
+    if (i < cap - 1) dst[i++] = ')';
+    dst[i] = '\0';
+}
+
 static void browser_fetch_current_url(void) {
     char host[96];
     char path[192];
     char raw_body[3072];
 
     parse_url_parts(url_input, host, (int)sizeof(host), path, (int)sizeof(path));
+    int port = extract_host_and_port(host, (int)sizeof(host), HTTP_DEFAULT_PORT);
     if (host[0] == '\0') {
         set_status("Invalid host");
         sound_play_error_beep();
         return;
     }
 
-    set_status("Fetching port 80...");
+    char status_buf[96];
+    format_port_status(status_buf, (int)sizeof(status_buf), "Fetching (HTTP:", port);
+    set_status(status_buf);
     scroll_y = 0;
 
-    int n = http_get_request_ex(host, HTTP_DEFAULT_PORT, path, HTTP_DEFAULT_USER_AGENT,
+    int n = http_get_request_ex(host, port, path, HTTP_DEFAULT_USER_AGENT,
                                raw_body, (int)sizeof(raw_body));
     if (n < 0) {
         set_status("HTTP request failed");
         sound_play_error_beep();
         int k = 0;
-        const char *err = "Could not connect over TCP port 80. Check network or host.";
+        const char *err = "Could not connect over TCP. Check host, port, or Python server.";
         while (err[k] && k < (int)sizeof(page_text) - 1) {
             page_text[k] = err[k];
             k++;
@@ -264,7 +313,8 @@ static void browser_fetch_current_url(void) {
         }
         page_text[k] = '\0';
     }
-    set_status("Loaded (HTTP:80)");
+    format_port_status(status_buf, (int)sizeof(status_buf), "Loaded (HTTP:", port);
+    set_status(status_buf);
     sound_play_notify();
 }
 

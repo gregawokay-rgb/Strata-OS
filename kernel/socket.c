@@ -12,7 +12,7 @@
 #define TCP_TX_CHUNK_MAX    1024
 #define TCP_WINDOW_BYTES    8192U
 #define TCP_CONNECT_SPINS   1000000
-#define TCP_RECV_SPINS      15000000
+#define TCP_RECV_SPINS      250000
 
 #define TCP_FLAG_FIN        0x01U
 #define TCP_FLAG_SYN        0x02U
@@ -120,8 +120,10 @@ void socket_on_tcp_segment(uint32_t src_ip, uint16_t src_port_be, uint16_t dst_p
                                   s->seq_num, s->ack_num, TCP_FLAG_ACK, 0, 0);
             } else if (s->state == TCP_ESTABLISHED || s->state == TCP_FIN_WAIT) {
                 if (payload_len > 0) {
-                    rx_push(s, payload, payload_len);
-                    s->ack_num = seg_seq + (uint32_t)payload_len;
+                    if (s->ack_num == 0 || seg_seq == s->ack_num) {
+                        rx_push(s, payload, payload_len);
+                        s->ack_num = seg_seq + (uint32_t)payload_len;
+                    }
                     net_send_ipv4_tcp(s->remote_ip, s->local_port_be, s->remote_port_be,
                                       s->seq_num, s->ack_num, TCP_FLAG_ACK, 0, 0);
                 }

@@ -61,33 +61,35 @@ void mouse_init(void) {
     mouse_inb(0x60);
 }
 
+static volatile int mouse_polling = 0;
+
 void poll_mouse(void) {
-    int budget = 64;
-    while (budget-- > 0 && (mouse_inb(0x64) & 0x01)) {
+    if (mouse_polling) return;
+    mouse_polling = 1;
+
+    int budget = 128;
+    while (budget-- > 0) {
         unsigned char status = mouse_inb(0x64);
+        if (!(status & 0x01)) break;
         if (!(status & 0x20)) break;
 
         unsigned char data = mouse_inb(0x60);
         if (mouse_cycle == 0) {
             if (data & 0x08) {
                 mouse_bytes[0] = data;
-                mouse_cycle++;
+                mouse_cycle = 1;
             }
         } else if (mouse_cycle == 1) {
             mouse_bytes[1] = data;
-            mouse_cycle++;
+            mouse_cycle = 2;
         } else if (mouse_cycle == 2) {
             mouse_bytes[2] = data;
             mouse_cycle = 0;
 
             mouse_left_button = mouse_bytes[0] & 0x01;
 
-            int dx = (int)(signed char)mouse_bytes[1];
-            int dy = (int)(signed char)mouse_bytes[2];
-            if (dx > 64) dx = 64;
-            if (dx < -64) dx = -64;
-            if (dy > 64) dy = 64;
-            if (dy < -64) dy = -64;
+            int dx = (int)(int8_t)mouse_bytes[1];
+            int dy = (int)(int8_t)mouse_bytes[2];
 
             mouse_x += dx;
             mouse_y -= dy;
@@ -98,6 +100,8 @@ void poll_mouse(void) {
             if (mouse_y > 1079) mouse_y = 1079;
         }
     }
+
+    mouse_polling = 0;
 }
 
 void mouse_handler_main(void) {
@@ -156,7 +160,7 @@ static void draw_resize_glyph(uint32_t *fb, uint32_t pitch, int x, int y, int mo
             if (!horiz_arrow[r][c]) continue;
             int px = x + c - 7;
             if (px < 0 || px >= 1920) continue;
-            fb[py * pitch + px] = 0x00FFFFFFU;
+            fb[py * pitch + px] = 0xFFFFFFFFU;
         }
     }
 }
@@ -184,9 +188,9 @@ void mouse_draw(void) {
             int py = mouse_y + row;
             if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
                 if (pixel == 1) {
-                    fb[py * pitch + px] = 0x000000;
+                    fb[py * pitch + px] = 0xFF000000U;
                 } else if (pixel == 2) {
-                    fb[py * pitch + px] = 0xFFFFFF;
+                    fb[py * pitch + px] = 0xFFFFFFFFU;
                 }
             }
         }

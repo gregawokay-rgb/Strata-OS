@@ -332,7 +332,6 @@ void virtio_net_poll(void) {
     volatile struct vring_used_elem *used_ring = ring_used_ring(rx_ring_mem, rx_qsz);
 
     uint16_t cur_used = used->idx;
-    if (cur_used != rx_last_used) terminal_print("[VirtIO-NET] used->idx advanced.\n");
     while (rx_last_used != cur_used) {
         struct vring_used_elem elem;
         elem.id = used_ring[rx_last_used % rx_qsz].id;
@@ -343,7 +342,7 @@ void virtio_net_poll(void) {
         uint16_t buf_d = (uint16_t)(hdr_d + 1U);
         uint16_t pair_idx = (uint16_t)(hdr_d / 2U);
 
-        terminal_print("[RX] frame in used ring.\n");
+        /* terminal_print("[RX] frame in used ring.\n"); */
         int frame_len = (int)elem.len - (int)sizeof(struct virtio_net_hdr);
         if (frame_len > 0 && frame_len <= (int)VRING_MAX_FRAME_BYTES && pair_idx < VRING_RX_PAIRS) {
             net_handle_packet(rx_bufs[pair_idx], frame_len);

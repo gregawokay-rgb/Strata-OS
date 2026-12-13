@@ -63,7 +63,12 @@ static void draw_text(int x, int y, const char *s, uint32_t col, uint32_t *fb, u
 static void draw_login_background(uint32_t *fb, uint32_t pitch) {
     if (!fb) return;
 
-    int has_pixels = bg_stage_load_lba(24576u);
+    static int login_bg_cached = 0;
+    static int has_pixels = 0;
+    if (!login_bg_cached) {
+        has_pixels = bg_stage_load_lba(24576u);
+        login_bg_cached = 1;
+    }
     if (!has_pixels) {
         for (int y = 0; y < 1080; y++) {
             uint32_t r = (uint32_t)(10 + (y * 14) / 1080);

@@ -302,7 +302,9 @@ void kernel_main(unsigned int magic, void *mboot_info) {
             needs_redraw = 1;
         }
         net_poll();
-        usb_poll();
+        if ((frame_tick & 15u) == 0) {
+            usb_poll();
+        }
 
         frame_tick++;
         uint32_t blink_bucket = frame_tick / 18u;
@@ -312,18 +314,22 @@ void kernel_main(unsigned int magic, void *mboot_info) {
             needs_redraw = 1;
         }
         if (blink_bucket != prev_blink_bucket) {
-        prev_blink_bucket = blink_bucket;
-        if (!session_is_locked() && terminal_win.visible && !terminal_win.minimized) {
-            needs_redraw = 1;
+            prev_blink_bucket = blink_bucket;
+            if (!session_is_locked() && terminal_win.visible && !terminal_win.minimized) {
+                needs_redraw = 1;
+            }
         }
-    }
-    if (mouse_x != prev_mouse_x || mouse_y != prev_mouse_y) {
-        prev_mouse_x = mouse_x;
-        prev_mouse_y = mouse_y;
-        if (dragged_win || resizing_win || (frame_tick % 2u) == 0u) {
-            needs_redraw = 1;
+        if (mouse_x != prev_mouse_x || mouse_y != prev_mouse_y) {
+            int dx = mouse_x - prev_mouse_x;
+            int dy = mouse_y - prev_mouse_y;
+            if (dx < 0) dx = -dx;
+            if (dy < 0) dy = -dy;
+            if (prev_mouse_x < 0 || dx >= 4 || dy >= 4) {
+                prev_mouse_x = mouse_x;
+                prev_mouse_y = mouse_y;
+                needs_redraw = 1;
+            }
         }
-    }
 
         if (!shutdown_dialog_is_open() && mouse_x >= 0 && mouse_x <= 1920 && mouse_y >= 0 && mouse_y <= 1080) {
             window_t *clicked_icon_win = desktop_update_dragging(mouse_x, mouse_y, mouse_left_button);
@@ -436,7 +442,6 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                             bring_to_front(win_idx);
                         }
                         handled = 1;
-                        break;
 
                         if (win == &filemanager_win) {
                             filemanager_handle_click(mouse_x, mouse_y);
@@ -484,6 +489,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                             drag_offset_x = mouse_x - win->x;
                             drag_offset_y = mouse_y - win->y;
                         }
+                        needs_redraw = 1;
                         break;
                     }
                 }
@@ -544,7 +550,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         prev_mouse_left = mouse_left_button;
 
         if (needs_redraw) {
-            if (!session_is_locked()) {
+                if (!session_is_locked()) {
                 render_linux_wallpaper();
                 desktop_draw_icons();
 
@@ -566,17 +572,19 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                     }
                 }
 
-                taskbar_draw();
-                start_menu_draw();
-                shutdown_dialog_draw();
-            }
-            session_draw_overlay();
+                    taskbar_draw();
+                    start_menu_draw();
+                    shutdown_dialog_draw();
+                }
+                session_draw_overlay();
             mouse_draw();
             vbe_swap_buffers();
             needs_redraw = 0;
-        }
+            } else {
+                __asm__ volatile("pause");
+            }
     }
-}
+    }
 
 void bring_to_front_ptr(Window *target) {
     if (!target) return;

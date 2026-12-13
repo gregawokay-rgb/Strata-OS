@@ -106,7 +106,7 @@ run: all
 		-drive id=disk0,file=disk.img,format=raw,if=none \
 		-device ide-hd,drive=disk0,bus=ide0.0 \
 		-net nic,model=virtio \
-		-net user \
+		-net user,hostfwd=tcp::8080-:8000 \
 		-rtc base=localtime \
 		-serial stdio
 

@@ -51,9 +51,52 @@ uint32_t vbe_get_pitch(void) {
     return 1920;
 }
 
+void vbe_copy_rect(int x, int y, int w, int h) {
+    if (!hardware_fb || w <= 0 || h <= 0) return;
+
+    int x0 = x < 0 ? 0 : x;
+    int y0 = y < 0 ? 0 : y;
+    int x1 = x + w > 1920 ? 1920 : (x + w);
+    int y1 = y + h > 1080 ? 1080 : (y + h);
+    if (x0 >= x1 || y0 >= y1) return;
+
+    size_t pitch = (size_t)vbe_get_pitch();
+    size_t span = (size_t)(x1 - x0);
+
+    for (int py = y0; py < y1; py++) {
+        const uint32_t *src_row = &back_buffer[(size_t)py * pitch + (size_t)x0];
+        volatile uint32_t *dst_row = &hardware_fb[(size_t)py * pitch + (size_t)x0];
+        for (size_t i = 0; i < span; i++) {
+            dst_row[i] = src_row[i];
+        }
+    }
+}
+
 void vbe_swap_buffers(void) {
     if (!hardware_fb) return;
-    memcpy((void *)hardware_fb, (const void *)back_buffer, sizeof(back_buffer));
+
+    uintptr_t dst_addr = (uintptr_t)hardware_fb;
+    uintptr_t src_addr = (uintptr_t)back_buffer;
+    size_t total_bytes = sizeof(back_buffer);
+
+    if ((dst_addr & 7u) == 0u && (src_addr & 7u) == 0u) {
+        volatile uint64_t *dst64 = (volatile uint64_t *)dst_addr;
+        const uint64_t *src64 = (const uint64_t *)src_addr;
+        size_t qwords = total_bytes / sizeof(uint64_t);
+        for (size_t i = 0; i < qwords; i++) {
+            dst64[i] = src64[i];
+        }
+
+        size_t rem = total_bytes % sizeof(uint64_t);
+        volatile uint8_t *dst8 = (volatile uint8_t *)(dst64 + qwords);
+        const uint8_t *src8 = (const uint8_t *)(src64 + qwords);
+        for (size_t i = 0; i < rem; i++) {
+            dst8[i] = src8[i];
+        }
+        return;
+    }
+
+    memcpy((void *)hardware_fb, (const void *)back_buffer, total_bytes);
 }
 
 uint32_t vbe_blend_pixel(uint32_t fg, uint32_t bg, uint8_t alpha) {

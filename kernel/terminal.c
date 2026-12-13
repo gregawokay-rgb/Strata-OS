@@ -201,29 +201,9 @@ void terminal_redraw(void) {
 
     int fill_r = wx + ww - 3;
     if (fill_r > 1920) fill_r = 1920;
-    int fill_l = content_l < 0 ? 0 : content_l;
-    int y_start = content_t < 0 ? 0 : content_t;
-    int y_end = content_b > 1080 ? 1080 : content_b;
-    uint32_t bg_px = 0xFF050A12U;
-    uint64_t bg_pair = ((uint64_t)bg_px << 32) | (uint64_t)bg_px;
 
-    for (int py = y_start; py < y_end; py++) {
-        uint32_t *row_ptr = fb + (size_t)py * pitch;
-        int px = fill_l;
-        while (px < fill_r && (((uintptr_t)&row_ptr[px]) & 7u) != 0) {
-            row_ptr[px] = bg_px;
-            px++;
-        }
-        uint64_t *p64 = (uint64_t *)&row_ptr[px];
-        while (px + 1 < fill_r) {
-            *p64++ = bg_pair;
-            px += 2;
-        }
-        while (px < fill_r) {
-            row_ptr[px] = bg_px;
-            px++;
-        }
-    }
+
+
 
     int vis = term_visible_rows();
     int row_step = strata_settings.compact_terminal ? 14 : 18;
@@ -253,9 +233,11 @@ void terminal_redraw(void) {
                 fb, pitch, content_l, content_t, content_r, content_b
             );
         }
-        if (idx == cursor_y && cursor_on && scroll_offset == 0 && row < vis) {
-            term_draw_caret(cx + 1, line_y + 1, row_step - 3, fb, pitch,
-                            content_l, content_t, content_r, content_b);
+        if (idx == cursor_y && scroll_offset == 0 && row < vis) {
+            if (cursor_on) {
+                term_draw_caret(cx + 1, line_y + 1, row_step - 3, fb, pitch,
+                                content_l, content_t, content_r, content_b);
+            }
         }
         row++;
     }
@@ -286,6 +268,7 @@ void terminal_redraw(void) {
             int from_top = max_s - scroll_offset;
             thumb_y = track_y + 2 + ((from_top * travel) / max_s);
         }
+
 
         int thumb_x = track_x + 2;
         int thumb_w = track_w - 4;

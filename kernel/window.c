@@ -133,48 +133,103 @@ void window_blit(Window *win) {
     if (!fb) return;
 
     uint32_t pitch = vbe_get_pitch();
-
     int wx = win->x;
     int wy = win->y;
     int ww = win->width;
     int wh = win->height;
     int radius = strata_settings.corner_radius > 0 ? strata_settings.corner_radius : 8;
+    int inner_r = radius > 1 ? radius - 1 : 0;
+    uint32_t border_col = win->active ? 0x38BDF8U : 0x334155U;
+    uint32_t title_col = win->active ? 0x0F172AU : 0x1E293BU;
+    uint32_t title_line_col = win->active ? 0x1D4ED8U : 0x273549U;
 
-    for (int y = -6; y <= wh + 8; y++) {
-        int py = wy + y;
-        if (py < 0 || py >= 1080) continue;
-        for (int x = -6; x <= ww + 8; x++) {
-            int px = wx + x;
-            if (px < 0 || px >= 1920) continue;
+    int sy0 = wy - 8 < 0 ? 0 : wy - 8;
+    int sy1 = wy + wh + 8 >= 1080 ? 1079 : wy + wh + 8;
+    int sx0_min = wx - 8 < 0 ? 0 : wx - 8;
+    int sx1_max = wx + ww + 8 >= 1920 ? 1919 : wx + ww + 8;
+
+    for (int py = sy0; py <= sy1; py++) {
+        int y = py - wy;
+        int dy = (y < 0) ? -y : ((y >= wh) ? (y - wh + 1) : 0);
+        if (dy > 8) continue;
+
+        for (int px = sx0_min; px <= sx1_max; px++) {
+            int x = px - wx;
+            if (x >= 0 && x < ww && y >= 0 && y < wh) {
+                if (ww > 0 && wx + ww - 1 > px) {
+                    px = wx + ww - 1;
+                    continue;
+                }
+            }
+            int dx = (x < 0) ? -x : ((x >= ww) ? (x - ww + 1) : 0);
+            int dist = dx > dy ? dx : dy;
+            if (dist <= 0 || dist > 8) continue;
 
             uint8_t inside = rounded_rect_coverage(x, y, ww, wh, radius);
             if (inside == 255) continue;
 
-            int dx = 0;
-            if (x < 0) dx = -x;
-            else if (x >= ww) dx = x - ww + 1;
-
-            int dy = 0;
-            if (y < 0) dy = -y;
-            else if (y >= wh) dy = y - wh + 1;
-
-            int dist = dx > dy ? dx : dy;
-            if (dist > 0 && dist <= 8) {
-                uint32_t *dest = fb + (py * pitch + px);
-                int num = (9 - dist) * (9 - dist) * 120;
-                uint8_t shadow_alpha = (uint8_t)(num / 81);
-                uint8_t inv_inside = (uint8_t)(255U - inside);
-                uint8_t eff_alpha = (uint8_t)(((uint32_t)shadow_alpha * inv_inside) / 255U);
-                if (eff_alpha > 0) {
-                    *dest = vbe_blend_pixel(0x020617, *dest, eff_alpha);
-                }
+            uint32_t *dest = fb + ((size_t)py * pitch + (size_t)px);
+            int num = (9 - dist) * (9 - dist) * 120;
+            uint8_t shadow_alpha = (uint8_t)(num / 81);
+            uint8_t inv_inside = (uint8_t)(255U - inside);
+            uint8_t eff_alpha = (uint8_t)(((uint32_t)shadow_alpha * inv_inside) / 255U);
+            if (eff_alpha > 0) {
+                *dest = vbe_blend_pixel(0x020617U, *dest, eff_alpha);
             }
         }
     }
 
+    int fast_x0 = radius > 2 ? radius : 2;
+    int fast_x1 = ww - radius - 2;
+    int fast_y0 = radius > 32 ? radius : 32;
+    int fast_y1 = wh - radius - 2;
+
     for (int y = -1; y <= wh; y++) {
         int py = wy + y;
         if (py < 0 || py >= 1080) continue;
+
+        if (y >= fast_y0 && y <= fast_y1 && fast_x0 <= fast_x1) {
+            int s0 = wx + fast_x0;
+            int s1 = wx + fast_x1;
+            if (s0 < 0) s0 = 0;
+            if (s1 >= 1920) s1 = 1919;
+            if (s0 <= s1) {
+                uint32_t *row_dst = &fb[(size_t)py * pitch];
+                int p = s0;
+                if ((((uintptr_t)&row_dst[p]) & 7u) != 0 && p <= s1) {
+                    row_dst[p++] = 0xFF1E293BU;
+                }
+                uint64_t *p64 = (uint64_t *)&row_dst[p];
+                while (p + 1 <= s1) {
+                    *p64++ = 0xFF1E293BFF1E293BULL;
+                    p += 2;
+                }
+                while (p <= s1) {
+                    row_dst[p++] = 0xFF1E293BU;
+                }
+            }
+
+            for (int x = -1; x < fast_x0; x++) {
+                int px = wx + x;
+                if (px < 0 || px >= 1920) continue;
+                uint8_t cov = rounded_rect_coverage(x, y, ww, wh, radius);
+                if (cov == 0) continue;
+                uint32_t color = (x == 0) ? border_col : 0x1E293BU;
+                uint32_t *dst = &fb[(size_t)py * pitch + (size_t)px];
+                *dst = (cov == 255) ? (0xFF000000U | color) : vbe_blend_pixel(color, *dst, cov);
+            }
+
+            for (int x = fast_x1 + 1; x <= ww; x++) {
+                int px = wx + x;
+                if (px < 0 || px >= 1920) continue;
+                uint8_t cov = rounded_rect_coverage(x, y, ww, wh, radius);
+                if (cov == 0) continue;
+                uint32_t color = (x == ww - 1) ? border_col : 0x1E293BU;
+                uint32_t *dst = &fb[(size_t)py * pitch + (size_t)px];
+                *dst = (cov == 255) ? (0xFF000000U | color) : vbe_blend_pixel(color, *dst, cov);
+            }
+            continue;
+        }
 
         for (int x = -1; x <= ww; x++) {
             int px = wx + x;
@@ -183,38 +238,27 @@ void window_blit(Window *win) {
             uint8_t cov = rounded_rect_coverage(x, y, ww, wh, radius);
             if (cov == 0) continue;
 
-            uint32_t color = 0x1E293B;
-            uint8_t edge_alpha = cov;
-
-            uint8_t inner_cov = rounded_rect_coverage(x - 1, y - 1, ww - 2, wh - 2, radius > 1 ? radius - 1 : 0);
+            uint32_t color = 0x1E293BU;
             if (y < 32) {
-                color = win->active ? 0x0F172A : 0x1E293B;
-                if (y == 31) {
-                    color = win->active ? 0x1D4ED8 : 0x273549;
-                }
-            } else if (inner_cov < 255) {
-                color = win->active ? 0x38BDF8 : 0x334155;
+                color = (y == 31) ? title_line_col : title_col;
+            } else if (x <= 0 || x >= ww - 1 || y >= wh - 1) {
+                color = border_col;
+            } else if (x < radius || x >= ww - radius || y < radius || y >= wh - radius) {
+                uint8_t inner_cov = rounded_rect_coverage(x - 1, y - 1, ww - 2, wh - 2, inner_r);
+                if (inner_cov < 255) color = border_col;
             }
 
-            uint32_t *dst = &fb[py * pitch + px];
-            uint32_t base_blended = (edge_alpha == 255) ? (0xFF000000U | color) : vbe_blend_pixel(color, *dst, edge_alpha);
+            uint32_t *dst = &fb[(size_t)py * pitch + (size_t)px];
+            uint32_t base_blended = (cov == 255) ? (0xFF000000U | color) : vbe_blend_pixel(color, *dst, cov);
 
             uint32_t btn_col = 0;
             uint8_t btn_alpha = 0;
             if (control_button_at(x, y, ww, &btn_col, &btn_alpha)) {
-                uint8_t final_a = (uint8_t)(((uint32_t)btn_alpha * edge_alpha) / 255U);
+                uint8_t final_a = (uint8_t)(((uint32_t)btn_alpha * cov) / 255U);
                 *dst = vbe_blend_pixel(btn_col, base_blended, final_a);
             } else {
                 *dst = base_blended;
             }
         }
-    }
-
-    int tx = wx + 14;
-    int ty = wy + 9;
-    int clip_r = wx + ww - 68;
-    for (int i = 0; win->title[i] != '\0'; i++) {
-        if (tx >= clip_r) break;
-        tx += vbe_draw_term_text(tx, ty, win->title[i], 0xF8FAFC, fb, pitch, wx + 4, wy + 2, clip_r, wy + 30);
     }
 }
