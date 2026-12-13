@@ -5,3 +5,10 @@ kernel.elf
 kernel.bin
 disk.img
 venv/
+*.img
+*.iso
+*.bin
+*.elf
+*.o
+build/
+out/
