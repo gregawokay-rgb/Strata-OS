@@ -1,3 +1,0 @@
-    window_create(&settings_win, 200, 180, 460, 260, "SETTINGS");
-    settings_win.visible = 0;
-    process_create("SETTINGS.ELF", &settings_win);
