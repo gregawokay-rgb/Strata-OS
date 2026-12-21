@@ -1,0 +1,21 @@
+fn classify(n: i32) -> str {
+    if n < 0 {
+        let tag: str = "negative";
+        return tag;
+    } else if n == 0 {
+        return "zero";
+    } else {
+        let tag: str = "positive";
+        return tag;
+    }
+}
+
+fn main() -> i32 {
+    let x: i32 = 10;
+    if x > 5 {
+        let inner: i32 = 99;
+        print(inner);
+    }
+    print(classify(x));
+    return 0;
+}

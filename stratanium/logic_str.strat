@@ -1,0 +1,15 @@
+fn greet(name: str, ok: bool) -> str {
+    if ok && name != "" {
+        return "Hello, " + name;
+    }
+    return "Guest";
+}
+
+fn main() -> i32 {
+    let msg: str = greet("Strata", true);
+    print(msg);
+    if !false || (2 + 2 == 5) {
+        print("Condition passed");
+    }
+    return 0;
+}

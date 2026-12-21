@@ -1,0 +1,24 @@
+fn sum_evens_until_ten(nums: [i32]) -> i32 {
+    let total: i32 = 0;
+    let i: i32 = 0;
+    let n: i32 = len(nums);
+    while i < n {
+        let cur: i32 = nums[i];
+        i = i + 1;
+        if cur % 2 != 0 {
+            continue;
+        }
+        if total + cur > 10 {
+            break;
+        }
+        total = total + cur;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    let data = [3, 4, 7, 6, 8];
+    print(sum_evens_until_ten(data));
+    print(len("Strata"));
+    return 0;
+}

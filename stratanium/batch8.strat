@@ -1,0 +1,16 @@
+struct RegHdr {
+    flags: u8,
+    port: u16,
+    addr: u64,
+}
+
+fn main() -> i32 {
+    let hdr = RegHdr { flags: 3, port: 8080, addr: 4096 };
+    let sz: i32 = sizeof(RegHdr);
+    assert(sz == 11);
+    assert(sizeof(u8) == 1);
+    assert(sizeof(u64) == 8);
+    print(hdr.port);
+    print(sz);
+    return 0;
+}

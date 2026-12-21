@@ -1,3 +1,5 @@
+#include <stddef.h>
+#include <stdint.h>
 #include <stdint.h>
 #include "../include/net.h"
 #include "../include/terminal.h"
@@ -578,10 +580,13 @@ q_done:
             } else {
                 while (pos < len && data[pos] != 0) {
                     if ((data[pos] & 0xC0U) == 0xC0U) {
+                        if (pos + 2 > len) { pos = len; break; }
                         pos += 2;
                         goto name_done;
                     }
-                    pos += 1 + (int)data[pos];
+                    int llen = (int)data[pos];
+                    if (llen <= 0 || pos + 1 + llen > len) { pos = len; break; }
+                    pos += 1 + llen;
                 }
                 if (pos < len && data[pos] == 0) pos += 1;
             }
@@ -777,21 +782,31 @@ void net_send_ipv4_tcp(uint32_t dst_ip_host, uint16_t src_port_be, uint16_t dst_
     }
     eth->ethertype = bswap16(ETH_P_IP);
 
+    int has_syn = ((flags & 0x02U) != 0U) ? 1 : 0;
+    int tcp_hdr_len = has_syn ? 24 : 20;
+
     *(uint16_t *)(tcp + 0) = src_port_be;
     *(uint16_t *)(tcp + 2) = dst_port_be;
     *(uint32_t *)(tcp + 4) = bswap32(seq);
     *(uint32_t *)(tcp + 8) = bswap32(ack);
-    tcp[12] = (uint8_t)(IP_IHL_WORDS << 4);
+    tcp[12] = (uint8_t)((tcp_hdr_len / 4) << 4);
     tcp[13] = flags;
     *(uint16_t *)(tcp + 14) = bswap16(8192U);
     *(uint16_t *)(tcp + 16) = 0;
     *(uint16_t *)(tcp + 18) = 0;
 
-    for (int i = 0; i < payload_len; i++) {
-        tcp[20 + i] = payload[i];
+    if (has_syn) {
+        tcp[20] = 0x02U;
+        tcp[21] = 0x04U;
+        tcp[22] = 0x05U;
+        tcp[23] = 0xB4U;
     }
 
-    uint16_t tcp_len = (uint16_t)(20 + payload_len);
+    for (int i = 0; i < payload_len; i++) {
+        tcp[tcp_hdr_len + i] = payload[i];
+    }
+
+    uint16_t tcp_len = (uint16_t)(tcp_hdr_len + payload_len);
     *(uint16_t *)(tcp + 16) = tcp_checksum16(local_ip, dst_ip_host, tcp, tcp_len);
 
     uint16_t ip_total = (uint16_t)(sizeof(struct ipv4_hdr) + tcp_len);
@@ -811,8 +826,42 @@ void net_send_ipv4_tcp(uint32_t dst_ip_host, uint16_t src_port_be, uint16_t dst_
     virtio_net_send_packet(frame, (int)(sizeof(struct eth_hdr) + ip_total));
 }
 
+static void net_hexdump(const char *tag, const uint8_t *buf, size_t len, size_t max_bytes) {
+    static const char hex[] = "0123456789ABCDEF";
+    char line[80];
+    size_t cap = len < max_bytes ? len : max_bytes;
+
+    if (tag) terminal_print(tag);
+    for (size_t off = 0U; off < cap; off += 16U) {
+        int pos = 0;
+        line[pos++] = ' ';
+        line[pos++] = ' ';
+        for (size_t shift = 12U; ; shift -= 4U) {
+            line[pos++] = hex[(off >> shift) & 0xFU];
+            if (shift == 0U) break;
+        }
+        line[pos++] = ':';
+        for (size_t i = 0U; i < 16U; i++) {
+            if ((i % 4U) == 0U) line[pos++] = ' ';
+            if (off + i < cap) {
+                uint8_t b = buf[off + i];
+                line[pos++] = hex[(b >> 4) & 0xFU];
+                line[pos++] = hex[b & 0xFU];
+            } else {
+                line[pos++] = ' ';
+                line[pos++] = ' ';
+            }
+        }
+        line[pos++] = '\n';
+        line[pos] = '\0';
+        terminal_print(line);
+    }
+}
+
 void net_handle_packet(void *packet, int length) {
-    if (!packet || length < (int)sizeof(struct eth_hdr)) return;
+    if (!packet || length <= 0) return;
+    net_hexdump("[NET RX] ", (const uint8_t *)packet, (size_t)length, 96U);
+    if (length < (int)sizeof(struct eth_hdr)) return;
     const uint8_t *frame = (const uint8_t *)packet;
     const struct eth_hdr *eth = (const struct eth_hdr *)frame;
     uint16_t etype = bswap16(eth->ethertype);

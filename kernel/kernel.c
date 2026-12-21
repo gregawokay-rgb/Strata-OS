@@ -65,6 +65,8 @@ extern void shell_handle_char(char c);
 extern void terminal_redraw(void);
 extern int terminal_handle_scrollbar_click(int mx, int my);
 extern int terminal_handle_scrollbar_drag(int mx, int my, int mouse_down);
+extern int browser_handle_scrollbar_click(int mx, int my);
+extern int browser_handle_scrollbar_drag(int mx, int my, int mouse_down);
 
 extern void taskbar_draw(void);
 extern void taskbar_handle_click(int mx, int my);
@@ -403,7 +405,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         if (clicked && session_is_locked()) {
             session_handle_click(mouse_x, mouse_y);
             needs_redraw = 1;
-        } else if (clicked && !session_is_locked() && terminal_handle_scrollbar_click(mouse_x, mouse_y)) {
+        } else if (clicked && !session_is_locked() && (terminal_handle_scrollbar_click(mouse_x, mouse_y) || browser_handle_scrollbar_click(mouse_x, mouse_y))) {
             needs_redraw = 1;
         } else if (clicked && !session_is_locked()) {
             needs_redraw = 1;
@@ -543,7 +545,8 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         }
 
         if (!session_is_locked()) {
-            if (terminal_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button)) {
+            if (terminal_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button) ||
+                browser_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button)) {
                 needs_redraw = 1;
             }
         }

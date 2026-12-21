@@ -1,0 +1,16 @@
+fn sum_first_three(a: i32, b: i32, c: i32) -> i32 {
+    let nums = [a, b, c];
+    let total: i32 = 0;
+    let i: i32 = 0;
+    while i < 3 {
+        total = total + nums[i];
+        i = i + 1;
+    }
+    return total;
+}
+
+fn main() -> i32 {
+    let s: i32 = sum_first_three(4, 5, 6);
+    print(s);
+    return 0;
+}

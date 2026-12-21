@@ -1,0 +1,22 @@
+fn opcode_name(op: i32) -> str {
+    switch (op) {
+        case 1: {
+            return "LOAD";
+        }
+        case 2: {
+            return "ADD";
+        }
+        default: {
+            return "NOP";
+        }
+    }
+}
+
+fn main() -> i32 {
+    let word: str = "STRATA";
+    print(word[0] + word[len(word) - 1]);
+    let tag: str = opcode_name(2) + "#" + str(2);
+    print(tag);
+    print(opcode_name(99));
+    return 0;
+}

@@ -1,0 +1,15 @@
+fn pack_flags(mask: i32, shift: i32) -> i32 {
+    let flags: i32 = (mask & 15) << shift;
+    flags = flags | 1;
+    return flags;
+}
+
+fn main() -> i32 {
+    let acc: i32 = 0;
+    for i in 0..4 {
+        acc = acc + pack_flags(i + 1, 2);
+    }
+    print(acc);
+    print(~0);
+    return 0;
+}

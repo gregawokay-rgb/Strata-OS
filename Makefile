@@ -65,7 +65,7 @@ OBJS = kernel/entry.o kernel/isr.o kernel/switch.o \
        kernel/taskmanager.o kernel/usermode.o kernel/vbe.o \
        kernel/vga.o kernel/window.o kernel/sound.o kernel/paging.o kernel/about.o kernel/acpi.o \
        kernel/filemanager.o kernel/settings.o kernel/session.o kernel/boot_log.o \
-       kernel/browser.o kernel/pci.o kernel/virtio_net.o kernel/http.o kernel/usb.o \
+       kernel/browser.o kernel/pci.o kernel/virtio_net.o kernel/http.o kernel/sha256.o kernel/tls12.o kernel/hmac_sha256.o kernel/usb.o \
        settings.o notepad.o terminal.o taskmgr.o
 
 -include $(OBJS:.o=.d)

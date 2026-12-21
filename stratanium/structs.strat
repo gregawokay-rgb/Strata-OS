@@ -1,0 +1,23 @@
+struct Vec2 {
+    x: i32,
+    y: i32,
+}
+
+fn manhattan(v: Vec2) -> i32 {
+    let dx: i32 = v.x;
+    let dy: i32 = v.y;
+    if dx < 0 {
+        dx = -dx;
+    }
+    if dy < 0 {
+        dy = -dy;
+    }
+    return dx + dy;
+}
+
+fn main() -> i32 {
+    let pt = Vec2 { x: 3, y: 4 };
+    pt.x = pt.x + 7;
+    print(manhattan(pt));
+    return 0;
+}

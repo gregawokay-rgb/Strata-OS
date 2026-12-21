@@ -1,0 +1,10 @@
+struct Vec2 {
+    x: i32,
+    y: i32,
+}
+
+fn step_vec(v: Vec2, dx: i32) -> Vec2 {
+    let out = v;
+    out.x += dx;
+    return out;
+}

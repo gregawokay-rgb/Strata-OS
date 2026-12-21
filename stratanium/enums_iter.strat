@@ -1,0 +1,21 @@
+enum Mode {
+    Off = 0,
+    Read = 1,
+    Write = 2,
+}
+
+fn main() -> i32 {
+    let mode: i32 = Mode.Read | Mode.Write;
+    let queue: [i32] = [5, 10, 15];
+    let popped: i32 = pop(queue);
+    let sum: i32 = mode;
+
+    for val in queue {
+        sum += val;
+    }
+
+    print(popped);
+    print(len(queue));
+    print(sum);
+    return 0;
+}

@@ -164,10 +164,21 @@ void desktop_draw_icons(void) {
         query_weather_for_country(weather_loc);
         if (f_date[0] != '\0' || f_place[0] != '\0') {
             if (f_date[0] != '\0') {
+                int bad = 0;
+                for (int i = 0; f_date[i] != '\0'; i++) {
+                    if ((f_date[i]=='R' && f_date[i+1]=='e' && f_date[i+2]=='d' && f_date[i+3]=='i') ||
+                        (f_date[i]=='T' && f_date[i+1]=='L' && f_date[i+2]=='S') ||
+                        (f_date[i]=='H' && f_date[i+1]=='T' && f_date[i+2]=='T' && f_date[i+3]=='P') ||
+                        (f_date[i]=='h' && f_date[i+1]=='t' && f_date[i+2]=='t' && f_date[i+3]=='p')) {
+                        bad = 1;
+                        break;
+                    }
+                }
+                const char *val = bad ? "Unavailable" : f_date;
                 int k = 0; const char *p = "Date: ";
                 while (p[k] && k < 63) { global_live_date_text[k] = p[k]; k++; }
                 int d = 0;
-                while (f_date[d] && k < 63) { global_live_date_text[k++] = f_date[d++]; }
+                while (val[d] && k < 63) { global_live_date_text[k++] = val[d++]; }
                 global_live_date_text[k] = '\0';
             }
             if (f_place[0] != '\0') {

@@ -1,0 +1,14 @@
+const STEP: i32 = 5;
+
+fn bump_ptr(p: *i32) -> void {
+    *p += STEP;
+}
+
+fn main() -> i32 {
+    let counts: [i32] = [10, 20];
+    counts[1] += STEP;
+    let total: i32 = counts[0] + counts[1];
+    bump_ptr(&total);
+    print(total);
+    return 0;
+}

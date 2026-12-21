@@ -1,0 +1,14 @@
+fn add_scaled(dst: *i32, delta: i32, scale: i32) -> i32 {
+    *dst = *dst + (delta * scale);
+    return *dst;
+}
+
+fn main() -> i32 {
+    let hp: i32 = 25;
+    let p: *i32 = &hp;
+    add_scaled(p, 5, 3);
+    print(hp);
+    *p = *p - 10;
+    print(*p);
+    return 0;
+}

@@ -1,0 +1,21 @@
+struct Reg {
+    mask: i32,
+    count: i32,
+}
+
+fn main() -> i32 {
+    let r = Reg { mask: 0x0A, count: 0 };
+    r.mask |= 0b0101;
+    let items: [i32] = [10];
+    push(items, 20);
+    push(items, 30);
+
+    for i in 0..len(items) {
+        r.count += items[i];
+    }
+
+    print(r.mask);
+    print(r.count);
+    print(len(items));
+    return 0;
+}

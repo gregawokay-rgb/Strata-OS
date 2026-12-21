@@ -1,0 +1,13 @@
+import "stratanium/math_helpers.strat";
+
+fn Vec2.shift_x(self: *Vec2, dx: i32) -> void {
+    self.x += dx;
+}
+
+fn main() -> i32 {
+    let v = Vec2 { x: 4, y: 6 };
+    v.shift_x(5);
+    assert(v.x == 9);
+    print(v.x + v.y);
+    return 0;
+}
