@@ -537,99 +537,164 @@ void session_draw_overlay(void) {
     uint32_t *fb = (uint32_t *)vbe_get_framebuffer();
     if (!fb) return;
     uint32_t pitch = vbe_get_pitch();
-    static uint32_t blink_frame = 0;
-    blink_frame++;
-    int cursor_on = ((blink_frame / 18) % 2) == 0;
+    int blink_h = 0, blink_m = 0, blink_s = 0;
+    rtc_get_time(&blink_h, &blink_m, &blink_s);
+    int cursor_on = (blink_s % 2) == 0;
 
     draw_login_background(fb, pitch);
 
-    /* LightDM-inspired translucent top greeter bar with neon accent strip */
-    fill_glass_round_rect(fb, pitch, 0, 0, 1920, 34, 0, 0x090D16, 205);
-    fill_glass_round_rect(fb, pitch, 0, 32, 960, 2, 0, 0x38BDF8, 190);
-    fill_glass_round_rect(fb, pitch, 960, 32, 960, 2, 0, 0xA855F7, 190);
-    draw_text(20, 9, "STRATA OS", 0x38BDF8, fb, pitch);
-    draw_text(132, 9, "LIGHTDM SESSION GREETER", 0x94A3B8, fb, pitch);
-    draw_text(1650, 9, "LOCKED  [TAB: SWITCH]", 0x7DD3FC, fb, pitch);
+    /* Subtle dark atmospheric veil so neon highlights pop while keeping the skyline vivid */
+    fill_glass_round_rect(fb, pitch, 0, 0, 1920, 1080, 0, 0x050814, 68);
 
-    /* Standalone bold clock above the login card (no box) */
+    uint32_t accent = role_accent_color(strata_session.role);
+    uint32_t neon_cyan = 0x38BDF8;
+    uint32_t neon_violet = 0xA855F7;
+    uint32_t sec_pulse = cursor_on ? accent : neon_cyan;
+
+    /* Top greeter bar with dual-tone neon accent strip */
+    fill_glass_round_rect(fb, pitch, 0, 0, 1920, 34, 0, 0x090D16, 215);
+    fill_glass_round_rect(fb, pitch, 0, 32, 960, 2, 0, neon_cyan, 210);
+    fill_glass_round_rect(fb, pitch, 960, 32, 960, 2, 0, neon_violet, 210);
+    draw_text(20, 9, "STRATA OS", neon_cyan, fb, pitch);
+    draw_text(132, 9, "SESSION GREETER", 0x94A3B8, fb, pitch);
+    draw_text(1620, 9, "LOCKED  [TAB: SWITCH]", 0x7DD3FC, fb, pitch);
+
+    /* Larger outer clock frame + nested inner square around the digits */
     char timer_buf[16];
     format_timer_str(timer_buf, sizeof(timer_buf));
-    draw_standalone_clock(fb, pitch, timer_buf, 960, 286, 0xF8FAFC, 0x050811);
+    int clk_w = 468;
+    int clk_h = 122;
+    int clk_x = 960 - clk_w / 2;
+    int clk_y = 216;
 
-    /* Centered frosted-glass login card with neon rim */
-    int card_x = 640;
-    int card_y = 378;
-    int card_w = 640;
-    int card_h = 310;
-    uint32_t accent = role_accent_color(strata_session.role);
+    fill_glass_round_rect(fb, pitch, clk_x - 5, clk_y - 5, clk_w + 10, clk_h + 10, 18, sec_pulse, 45);
+    fill_glass_round_rect(fb, pitch, clk_x + 6, clk_y + 8, clk_w, clk_h, 14, 0x020617, 165);
+    fill_glass_round_rect(fb, pitch, clk_x, clk_y, clk_w, clk_h, 14, 0x090F1D, 210);
+    draw_round_rect_border(fb, pitch, clk_x, clk_y, clk_w, clk_h, 14, neon_cyan);
+    fill_glass_round_rect(fb, pitch, clk_x + 28, clk_y + 2, clk_w - 56, 2, 1, sec_pulse, 225);
 
-    fill_glass_round_rect(fb, pitch, card_x + 6, card_y + 6, card_w, card_h, 14, 0x020617, 140);
-    fill_glass_round_rect(fb, pitch, card_x, card_y, card_w, card_h, 14, 0x0F172A, 205);
-    draw_round_rect_border(fb, pitch, card_x, card_y, card_w, card_h, 14, accent);
-    fill_glass_round_rect(fb, pitch, card_x + 18, card_y + 2, card_w - 36, 2, 1, 0x38BDF8, 165);
+    draw_text(clk_x + 18, clk_y + 8, "SYSTEM CLOCK", 0x94A3B8, fb, pitch);
+    draw_text(clk_x + clk_w - 64, clk_y + 8, cursor_on ? "RTC" : "SYNC", sec_pulse, fb, pitch);
 
-    /* Circular avatar + role badge */
-    int av_cx = card_x + 84;
-    int av_cy = card_y + 92;
-    draw_circle_avatar(fb, pitch, av_cx, av_cy, 54, accent);
+    /* Inner nested square frame enclosing the clock digits */
+    int in_clk_x = clk_x + 14;
+    int in_clk_y = clk_y + 26;
+    int in_clk_w = clk_w - 28;
+    int in_clk_h = clk_h - 36;
+    fill_glass_round_rect(fb, pitch, in_clk_x, in_clk_y, in_clk_w, in_clk_h, 10, 0x050811, 215);
+    draw_round_rect_border(fb, pitch, in_clk_x, in_clk_y, in_clk_w, in_clk_h, 10, accent);
+    draw_standalone_clock(fb, pitch, timer_buf, 960, in_clk_y + 6, 0xF8FAFC, 0x050811);
+
+    /* Neon connector linking the clock module to the login card */
+    int conn_y = clk_y + clk_h;
+    if (conn_y < 368) {
+        fill_glass_round_rect(fb, pitch, 959, conn_y, 2, 368 - conn_y, 0, sec_pulse, 185);
+    }
+
+    /* Centered frosted-glass login card with dual-tone neon rim */
+    int card_x = 620;
+    int card_y = 368;
+    int card_w = 680;
+    int card_h = 334;
+
+    fill_glass_round_rect(fb, pitch, card_x - 5, card_y - 5, card_w + 10, card_h + 10, 20, accent, 48);
+    fill_glass_round_rect(fb, pitch, card_x + 8, card_y + 10, card_w, card_h, 16, 0x020617, 175);
+    fill_glass_round_rect(fb, pitch, card_x, card_y, card_w, card_h, 16, 0x0B1220, 224);
+    draw_round_rect_border(fb, pitch, card_x, card_y, card_w, card_h, 16, 0x1E293B);
+    draw_round_rect_border(fb, pitch, card_x + 4, card_y + 4, card_w - 8, card_h - 8, 13, 0x172554);
+    fill_glass_round_rect(fb, pitch, card_x + 28, card_y + 2, (card_w - 56) / 2, 2, 1, neon_cyan, 225);
+    fill_glass_round_rect(fb, pitch, card_x + 28 + (card_w - 56) / 2, card_y + 2, (card_w - 56) / 2, 2, 1, neon_violet, 225);
+
+    /* Left column: avatar halo, username label, and role pill */
+    int left_cx = card_x + 92;
+    int av_cy = card_y + 98;
+    fill_glass_round_rect(fb, pitch, left_cx - 62, av_cy - 62, 124, 124, 62, accent, 65);
+    draw_circle_avatar(fb, pitch, left_cx, av_cy, 54, accent);
+
+    const char *active_user = "user";
+    const StrataUser *cur_u = session_get_user(strata_session.selected_user_idx);
+    if (cur_u && cur_u->username[0] != '\0') {
+        active_user = cur_u->username;
+    }
+    draw_text(card_x + 34, card_y + 164, active_user, 0xF8FAFC, fb, pitch);
 
     const char *rname = session_role_name(strata_session.role);
-    fill_round_rect(fb, pitch, card_x + 28, card_y + 158, 112, 26, 8, 0x1E293B);
-    draw_round_rect_border(fb, pitch, card_x + 28, card_y + 158, 112, 26, 8, accent);
-    draw_text(card_x + 46, card_y + 164, rname, accent, fb, pitch);
+    int badge_x = card_x + 34;
+    int badge_y = card_y + 190;
+    int badge_w = 116;
+    int badge_h = 26;
+    fill_round_rect(fb, pitch, badge_x, badge_y, badge_w, badge_h, 13, 0x111827);
+    draw_round_rect_border(fb, pitch, badge_x, badge_y, badge_w, badge_h, 13, accent);
+    draw_text(badge_x + 18, badge_y + 6, rname, accent, fb, pitch);
 
-    /* Right column: title, role switcher tabs, rounded PIN field, blinking cursor, status */
-    int col_x = card_x + 166;
-    draw_text(col_x, card_y + 24, "Sign in to Strata", 0xF8FAFC, fb, pitch);
-    draw_text(col_x, card_y + 46, "Select account or enter PIN:", 0x94A3B8, fb, pitch);
+    /* Subtle neon divider between profile panel and controls */
+    fill_glass_round_rect(fb, pitch, card_x + 174, card_y + 24, 1, card_h - 48, 0, neon_cyan, 120);
+
+    /* Right column: header, account pills, PIN box, feedback, and Unlock CTA */
+    int col_x = card_x + 198;
+    draw_text(col_x, card_y + 22, "Sign in to Strata", 0xF8FAFC, fb, pitch);
+    draw_text(col_x, card_y + 44, "Choose an account and enter your PIN", 0x94A3B8, fb, pitch);
 
     tab_y = card_y + 72;
     for (int i = 0; i < session_user_count() && i < 3; i++) {
         const StrataUser *u = session_get_user(i);
         if (!u) continue;
-        tab_x[i] = col_x + i * 144;
-        tab_w = 132;
-        tab_h = 28;
+        tab_x[i] = col_x + i * 146;
+        tab_w = 136;
+        tab_h = 30;
         int selected = (i == strata_session.selected_user_idx);
-        uint32_t pill_bg = selected ? 0x1E293B : 0x0B1120;
-        uint32_t pill_bd = selected ? role_accent_color(u->role) : 0x334155;
+        uint32_t u_acc = role_accent_color(u->role);
+        uint32_t pill_bg = selected ? 0x172554 : 0x090D16;
+        uint32_t pill_bd = selected ? u_acc : 0x263248;
         uint32_t pill_fg = selected ? 0xF8FAFC : 0x94A3B8;
-        fill_round_rect(fb, pitch, tab_x[i], tab_y, tab_w, tab_h, 7, pill_bg);
-        draw_round_rect_border(fb, pitch, tab_x[i], tab_y, tab_w, tab_h, 7, pill_bd);
-        draw_text(tab_x[i] + 14, tab_y + 7, u->username, pill_fg, fb, pitch);
-    }
-
-    int inp_x = col_x;
-    int inp_y = card_y + 114;
-    int inp_w = 436;
-    int inp_h = 44;
-    fill_round_rect(fb, pitch, inp_x, inp_y, inp_w, inp_h, 8, 0x090D16);
-    draw_round_rect_border(fb, pitch, inp_x, inp_y, inp_w, inp_h, 8, 0x475569);
-
-    char masked[24];
-    int n = strata_session.pin_len;
-    if (n > 22) n = 22;
-    for (int i = 0; i < n; i++) masked[i] = '*';
-    masked[n] = '\0';
-    draw_text(inp_x + 14, inp_y + 14, masked, 0x22C55E, fb, pitch);
-
-    if (cursor_on) {
-        int cur_x = inp_x + 14 + n * 8;
-        if (cur_x < inp_x + inp_w - 14) {
-            fill_rect(fb, pitch, cur_x, inp_y + 12, 2, 20, 0x38BDF8);
+        fill_round_rect(fb, pitch, tab_x[i], tab_y, tab_w, tab_h, 8, pill_bg);
+        draw_round_rect_border(fb, pitch, tab_x[i], tab_y, tab_w, tab_h, 8, pill_bd);
+        draw_text(tab_x[i] + 14, tab_y + 8, u->username, pill_fg, fb, pitch);
+        if (selected) {
+            fill_rect(fb, pitch, tab_x[i] + 10, tab_y + tab_h - 3, tab_w - 20, 2, u_acc);
         }
     }
 
-    draw_text(col_x, card_y + 170, strata_session.status_msg, 0xCBD5E1, fb, pitch);
-    if (strata_session.last_denied_msg[0] != '\0') {
-        draw_text(col_x, card_y + 190, strata_session.last_denied_msg, 0xFB7185, fb, pitch);
+    int inp_x = col_x;
+    int inp_y = card_y + 116;
+    int inp_w = 448;
+    int inp_h = 46;
+    fill_glass_round_rect(fb, pitch, inp_x - 3, inp_y - 3, inp_w + 6, inp_h + 6, 11, accent, 55);
+    fill_round_rect(fb, pitch, inp_x, inp_y, inp_w, inp_h, 9, 0x090D16);
+    draw_round_rect_border(fb, pitch, inp_x, inp_y, inp_w, inp_h, 9, neon_cyan);
+
+    char masked[17];
+    int n = strata_session.pin_len;
+    if (n > 16) n = 16;
+    for (int i = 0; i < n; i++) masked[i] = '*';
+    masked[n] = '\0';
+    if (n > 0) {
+        draw_text(inp_x + 16, inp_y + 15, masked, neon_cyan, fb, pitch);
+    } else {
+        draw_text(inp_x + 16, inp_y + 15, "PIN", 0x64748B, fb, pitch);
     }
 
-    btn_w = 136;
-    btn_h = 40;
-    btn_x = card_x + card_w - btn_w - 38;
-    btn_y = card_y + card_h - btn_h - 22;
-    fill_round_rect(fb, pitch, btn_x, btn_y, btn_w, btn_h, 8, 0x0284C7);
-    draw_round_rect_border(fb, pitch, btn_x, btn_y, btn_w, btn_h, 8, 0x7DD3FC);
-    draw_text(btn_x + 34, btn_y + 12, "Unlock", 0xFFFFFF, fb, pitch);
+    if (cursor_on) {
+        int cur_x = inp_x + 16 + n * 9;
+        if (cur_x < inp_x + inp_w - 16) {
+            fill_rect(fb, pitch, cur_x, inp_y + 12, 2, 22, neon_cyan);
+        }
+    }
+
+    draw_text(col_x, card_y + 174, strata_session.status_msg, 0xCBD5E1, fb, pitch);
+    if (strata_session.last_denied_msg[0] != '\0') {
+        draw_text(col_x, card_y + 196, strata_session.last_denied_msg, 0xFB7185, fb, pitch);
+    }
+
+    draw_text(col_x, card_y + 274, "ENTER: Unlock   TAB: Switch", 0x64748B, fb, pitch);
+
+    btn_w = 144;
+    btn_h = 42;
+    btn_x = card_x + card_w - btn_w - 34;
+    btn_y = card_y + card_h - btn_h - 24;
+    fill_glass_round_rect(fb, pitch, btn_x - 2, btn_y - 2, btn_w + 4, btn_h + 4, 11, neon_cyan, 65);
+    fill_glass_round_rect(fb, pitch, btn_x, btn_y + 4, btn_w, btn_h, 9, 0x020617, 150);
+    fill_round_rect(fb, pitch, btn_x, btn_y, btn_w, btn_h, 9, 0x0284C7);
+    draw_round_rect_border(fb, pitch, btn_x, btn_y, btn_w, btn_h, 9, 0x7DD3FC);
+    draw_text(btn_x + 38, btn_y + 13, "Unlock", 0xFFFFFF, fb, pitch);
 }

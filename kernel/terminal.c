@@ -265,7 +265,10 @@ void terminal_redraw(void) {
         }
         if (idx == cursor_y && scroll_offset == 0 && row < vis) {
             if (cursor_on) {
-                term_draw_caret(cx + 1, line_y, row_step - 2, fb, pitch,
+                int caret_h = row_step - 1;
+                if (caret_h < 10) caret_h = 10;
+                int caret_y = line_y + ((row_step - caret_h) / 2) + 2;
+                term_draw_caret(cx, caret_y, caret_h, fb, pitch,
                                 content_l, content_t, content_r, content_b);
             }
         }

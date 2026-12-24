@@ -279,6 +279,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
     static uint32_t frame_tick = 0;
     static uint32_t prev_blink_bucket = 999999u;
     static int needs_redraw = 1;
+static int last_lock_sec = -1;
                 mouse_invalidate_save();
     static window_t *dragged_win = 0;
     static window_t *resizing_win = 0;
@@ -608,7 +609,19 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         }
         prev_mouse_left = mouse_left_button;
 
-        if (needs_redraw) {
+        if (session_is_locked()) {
+        extern void rtc_get_time(int *hours, int *minutes, int *seconds);
+        int lock_h = 0, lock_m = 0, lock_s = 0;
+        rtc_get_time(&lock_h, &lock_m, &lock_s);
+        if (lock_s != last_lock_sec) {
+            last_lock_sec = lock_s;
+            needs_redraw = 1;
+        }
+    } else {
+        last_lock_sec = -1;
+    }
+
+    if (needs_redraw) {
                 if (!session_is_locked()) {
                 render_linux_wallpaper();
                 desktop_draw_icons();
