@@ -1,8 +1,46 @@
+#include <stddef.h>
 #include <stdint.h>
 #include "../include/window.h"
 #include "../include/fs.h"
 #include "../include/usb.h"
 #include "../include/vbe.h"
+
+static void fm_fill_rounded(uint32_t *fb, uint32_t pitch, int x0, int y0, int w, int h, int r, uint32_t col, int wx, int wy, int ww, int wh) {
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    int r2 = r * r;
+    for (int dy = 0; dy < h; dy++) {
+        int py = y0 + dy;
+        if (py < wy + 32 || py >= wy + wh - 4 || py < 0 || py >= 1080) continue;
+        for (int dx = 0; dx < w; dx++) {
+            int px = x0 + dx;
+            if (px < wx + 4 || px >= wx + ww - 4 || px < 0 || px >= 1920) continue;
+            int cx = 0;
+            if (dx < r) cx = r - dx;
+            else if (dx >= w - r) cx = dx - (w - 1 - r);
+            int cy = 0;
+            if (dy < r) cy = r - dy;
+            else if (dy >= h - r) cy = dy - (h - 1 - r);
+            if (cx > 0 && cy > 0 && (cx * cx + cy * cy) > r2) continue;
+            fb[(size_t)py * pitch + (size_t)px] = col;
+        }
+    }
+}
+
+static void fm_blend_rect(uint32_t *fb, uint32_t pitch, int x0, int y0, int w, int h, uint32_t col, uint8_t alpha, int wx, int wy, int ww, int wh) {
+    if (!fb || w <= 0 || h <= 0) return;
+    for (int dy = 0; dy < h; dy++) {
+        int py = y0 + dy;
+        if (py < wy + 32 || py >= wy + wh - 4 || py < 0 || py >= 1080) continue;
+        uint32_t *row = fb + (size_t)py * pitch;
+        for (int dx = 0; dx < w; dx++) {
+            int px = x0 + dx;
+            if (px < wx + 4 || px >= wx + ww - 4 || px < 0 || px >= 1920) continue;
+            row[px] = vbe_blend_pixel(col, row[px], alpha);
+        }
+    }
+}
 
 extern Window filemanager_win;
 extern Window* notepad_spawn(const char *filename, const char *content);
@@ -109,7 +147,7 @@ void filemanager_draw(void) {
 
     window_blit(&filemanager_win);
 
-    uint32_t *fb = vbe_get_framebuffer();
+    uint32_t *fb = (uint32_t *)vbe_get_framebuffer();
     if (!fb) return;
     uint32_t pitch = vbe_get_pitch();
 
@@ -118,48 +156,33 @@ void filemanager_draw(void) {
     int ww = filemanager_win.width;
     int wh = filemanager_win.height;
 
-    for (int py = wy + 32; py < wy + wh - 4; py++) {
-        for (int px = wx + 4; px < wx + ww - 4; px++) {
-            if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                ((uint32_t*)fb)[py * pitch + px] = 0xFFFFFF;
-            }
-        }
-    }
+    /* Translucent frosted-glass backdrop + neon accent trim */
+    fm_blend_rect(fb, pitch, wx + 4, wy + 32, ww - 8, wh - 36, 0x0F172A, 215, wx, wy, ww, wh);
+    fm_blend_rect(fb, pitch, wx + 12, wy + 64, ww - 24, 1, 0x38BDF8, 125, wx, wy, ww, wh);
 
-    for (int py = wy + 38; py < wy + 62; py++) {
-        for (int px = wx + 12; px < wx + ww - 12; px++) {
-            if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                ((uint32_t*)fb)[py * pitch + px] = 0xE0E0E0;
-            }
-        }
-    }
-    fm_draw_string(wx + 18, wy + 43, "Address: C:\\Strata_os", 0x000000, fb, pitch, wx, wy, ww, wh);
+    /* Address & search pills */
+    fm_fill_rounded(fb, pitch, wx + 12, wy + 38, ww - 24, 23, 7, 0x1E293B, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 43, "Address: C:\\Strata_os", 0x7DD3FC, fb, pitch, wx, wy, ww, wh);
 
-    for (int py = wy + 68; py < wy + 94; py++) {
-        for (int px = wx + 140; px < wx + ww - 12; px++) {
-            if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                ((uint32_t*)fb)[py * pitch + px] = 0xF9F9F9;
-            }
-        }
-    }
-    fm_draw_string(wx + 150, wy + 74, "Search:", 0x555555, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + 205, wy + 74, search_query, 0x000000, fb, pitch, wx, wy, ww, wh);
+    fm_fill_rounded(fb, pitch, wx + 140, wy + 70, ww - 152, 24, 7, 0x1E293B, wx, wy, ww, wh);
+    fm_draw_string(wx + 150, wy + 76, "Search:", 0x94A3B8, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + 208, wy + 76, search_len > 0 ? search_query : "(type to filter)",
+                   search_len > 0 ? 0xF8FAFC : 0x64748B, fb, pitch, wx, wy, ww, wh);
 
-    for (int py = wy + 98; py < wy + wh - 10; py++) {
-        for (int px = wx + 12; px < wx + 130; px++) {
-            if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                ((uint32_t*)fb)[py * pitch + px] = 0xF5F5F5;
-            }
-        }
-    }
-    fm_draw_string(wx + 18, wy + 106, "Quick access", 0x555555, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + 18, wy + 126, "> Desktop", 0x000000, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + 18, wy + 146, "> System (C:)", 0x000000, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + 18, wy + 166, "> Bin", 0x000000, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + 18, wy + 186, usb_msc_is_ready() ? "> Usb: Ready" : "> Usb: None", 0x333333, fb, pitch, wx, wy, ww, wh);
+    /* Left sidebar */
+    int usb_ready = usb_msc_is_ready();
+    fm_fill_rounded(fb, pitch, wx + 12, wy + 100, 118, (wh - 112 > 0 ? wh - 112 : 0), 8, 0x111827, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 108, "Quick access", 0x94A3B8, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 128, "> Desktop", 0xE2E8F0, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 148, "> System (C:)", 0x38BDF8, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 168, "> Bin", 0xE2E8F0, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + 20, wy + 188, usb_ready ? "> Usb: Ready" : "> Usb: None",
+                   usb_ready ? 0x34D399 : 0x94A3B8, fb, pitch, wx, wy, ww, wh);
 
-    fm_draw_string(wx + 155, wy + 106, "Name", 0x555555, fb, pitch, wx, wy, ww, wh);
-    fm_draw_string(wx + ww - 120, wy + 106, "Size (B)", 0x555555, fb, pitch, wx, wy, ww, wh);
+    /* Column header pill */
+    fm_fill_rounded(fb, pitch, wx + 146, wy + 100, ww - 158, 22, 6, 0x1E293B, wx, wy, ww, wh);
+    fm_draw_string(wx + 155, wy + 105, "Name", 0x93C5FD, fb, pitch, wx, wy, ww, wh);
+    fm_draw_string(wx + ww - 120, wy + 105, "Size (B)", 0x93C5FD, fb, pitch, wx, wy, ww, wh);
 
     int file_count = fs_get_file_count();
     int start_y = wy + 130;
@@ -171,7 +194,9 @@ void filemanager_draw(void) {
         if (fs_get_file_info(i, filename, &size)) {
             if (!fm_matches_query(filename)) continue;
 
-            fm_draw_string(wx + 155, start_y + (rendered_rows * 24), filename, 0x000000, fb, pitch, wx, wy, ww, wh);
+            fm_fill_rounded(fb, pitch, wx + 146, start_y + (rendered_rows * 24) - 3, ww - 158, 20, 6,
+                            (rendered_rows % 2 == 0) ? 0x162032 : 0x1E293B, wx, wy, ww, wh);
+            fm_draw_string(wx + 155, start_y + (rendered_rows * 24), filename, 0xF8FAFC, fb, pitch, wx, wy, ww, wh);
 
             char size_str[16];
             int temp = size;
@@ -189,8 +214,12 @@ void filemanager_draw(void) {
                 while (r > 0) size_str[idx++] = rev[--r];
                 size_str[idx] = '\0';
             }
-            fm_draw_string(wx + ww - 120, start_y + (rendered_rows * 24), size_str, 0x333333, fb, pitch, wx, wy, ww, wh);
+            fm_draw_string(wx + ww - 120, start_y + (rendered_rows * 24), size_str, 0xCBD5E1, fb, pitch, wx, wy, ww, wh);
             rendered_rows++;
         }
+    }
+
+    if (rendered_rows == 0) {
+        fm_draw_string(wx + 158, start_y + 8, "No matching files", 0x94A3B8, fb, pitch, wx, wy, ww, wh);
     }
 }

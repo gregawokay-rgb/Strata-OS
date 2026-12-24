@@ -21,7 +21,7 @@ c_files = [
 "kernel/elf.c", "kernel/fat.c", "kernel/fs.c", "kernel/gui.c", "kernel/idt.c",
 "kernel/kernel.c", "kernel/keyboard.c", "kernel/mouse.c", "kernel/net.c",
 "kernel/net_stack.c", "kernel/process.c", "kernel/rtc.c", "kernel/scheduler.c",
-"kernel/shell.c", "kernel/socket.c", "kernel/startmenu.c", "kernel/taskbar.c",
+"kernel/shell.c", "kernel/strata_vtx.c", "kernel/strat_term.c", "kernel/socket.c", "kernel/startmenu.c", "kernel/taskbar.c",
 "kernel/taskmanager.c", "kernel/terminal.c", "kernel/usermode.c", "kernel/vbe.c",
 "kernel/vga.c", "kernel/window.c", "kernel/sound.c", "kernel/paging.c",
 "kernel/about.c", "kernel/filemanager.c", "kernel/boot_log.c", "kernel/browser.c",

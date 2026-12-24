@@ -258,6 +258,22 @@ static int is_inside_round_rect(int px, int py, int x, int y, int w, int h, int 
     return (dx * dx + dy * dy) <= (r * r);
 }
 
+static void fill_glass_round_rect(uint32_t *fb, uint32_t pitch, int x, int y, int w, int h, int r, uint32_t color, uint8_t alpha) {
+    if (!fb || w <= 0 || h <= 0 || alpha == 0) return;
+    int y0 = y < 0 ? 0 : y;
+    int y1 = y + h > 1080 ? 1080 : y + h;
+    int x0 = x < 0 ? 0 : x;
+    int x1 = x + w > 1920 ? 1920 : x + w;
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = fb + (size_t)py * pitch;
+        int in_vert_band = (py >= y + r && py < y + h - r);
+        for (int px = x0; px < x1; px++) {
+            if (!in_vert_band && r > 0 && !is_inside_round_rect(px, py, x, y, w, h, r)) continue;
+            row[px] = vbe_blend_pixel(color, row[px], alpha);
+        }
+    }
+}
+
 static void fill_round_rect(uint32_t *fb, uint32_t pitch, int x, int y, int w, int h, int r, uint32_t color) {
     if (!fb || w <= 0 || h <= 0) return;
     int y0 = y < 0 ? 0 : y;
@@ -527,27 +543,30 @@ void session_draw_overlay(void) {
 
     draw_login_background(fb, pitch);
 
-    /* Top bar */
-    fill_rect(fb, pitch, 0, 0, 1920, 34, 0x090D16);
+    /* LightDM-inspired translucent top greeter bar with neon accent strip */
+    fill_glass_round_rect(fb, pitch, 0, 0, 1920, 34, 0, 0x090D16, 205);
+    fill_glass_round_rect(fb, pitch, 0, 32, 960, 2, 0, 0x38BDF8, 190);
+    fill_glass_round_rect(fb, pitch, 960, 32, 960, 2, 0, 0xA855F7, 190);
     draw_text(20, 9, "STRATA OS", 0x38BDF8, fb, pitch);
-    draw_text(132, 9, "RBAC SESSION GATE", 0x64748B, fb, pitch);
-    draw_text(1675, 9, "LOCKED  [TAB: SWITCH]", 0x94A3B8, fb, pitch);
+    draw_text(132, 9, "LIGHTDM SESSION GREETER", 0x94A3B8, fb, pitch);
+    draw_text(1650, 9, "LOCKED  [TAB: SWITCH]", 0x7DD3FC, fb, pitch);
 
     /* Standalone bold clock above the login card (no box) */
     char timer_buf[16];
     format_timer_str(timer_buf, sizeof(timer_buf));
-    draw_standalone_clock(fb, pitch, timer_buf, 960, 286, 0xFFFFFF, 0x050811);
+    draw_standalone_clock(fb, pitch, timer_buf, 960, 286, 0xF8FAFC, 0x050811);
 
-    /* Centered rounded login card nudged slightly downward */
+    /* Centered frosted-glass login card with neon rim */
     int card_x = 640;
     int card_y = 378;
     int card_w = 640;
     int card_h = 310;
     uint32_t accent = role_accent_color(strata_session.role);
 
-    fill_round_rect(fb, pitch, card_x + 6, card_y + 6, card_w, card_h, 14, 0x050811);
-    fill_round_rect(fb, pitch, card_x, card_y, card_w, card_h, 14, 0x0F172A);
-    draw_round_rect_border(fb, pitch, card_x, card_y, card_w, card_h, 14, 0x334155);
+    fill_glass_round_rect(fb, pitch, card_x + 6, card_y + 6, card_w, card_h, 14, 0x020617, 140);
+    fill_glass_round_rect(fb, pitch, card_x, card_y, card_w, card_h, 14, 0x0F172A, 205);
+    draw_round_rect_border(fb, pitch, card_x, card_y, card_w, card_h, 14, accent);
+    fill_glass_round_rect(fb, pitch, card_x + 18, card_y + 2, card_w - 36, 2, 1, 0x38BDF8, 165);
 
     /* Circular avatar + role badge */
     int av_cx = card_x + 84;

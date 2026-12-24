@@ -11,16 +11,21 @@ typedef enum {
     TOK_KW_FN,
     TOK_KW_LET,
     TOK_KW_IF,
+    TOK_KW_ELIF,
     TOK_KW_ELSE,
     TOK_KW_WHILE,
+    TOK_KW_FOR,
+    TOK_KW_IN,
     TOK_KW_RETURN,
     TOK_KW_PRINT,
     TOK_KW_TRUE,
     TOK_KW_FALSE,
     TOK_ARROW,
+    TOK_DOTDOT,
     TOK_COLON,
     TOK_SEMI,
     TOK_COMMA,
+    TOK_DOT,
     TOK_LPAREN,
     TOK_RPAREN,
     TOK_LBRACE,
@@ -72,7 +77,8 @@ static Token make_token(TokenKind kind, const char *start, size_t len, int line)
 static TokenKind ident_kind(const char *s, size_t len) {
     struct { const char *kw; TokenKind kind; } kws[] = {
         {"fn", TOK_KW_FN}, {"let", TOK_KW_LET}, {"if", TOK_KW_IF},
-        {"else", TOK_KW_ELSE}, {"while", TOK_KW_WHILE}, {"return", TOK_KW_RETURN},
+        {"elif", TOK_KW_ELIF}, {"else", TOK_KW_ELSE}, {"while", TOK_KW_WHILE},
+        {"for", TOK_KW_FOR}, {"in", TOK_KW_IN}, {"return", TOK_KW_RETURN},
         {"print", TOK_KW_PRINT}, {"true", TOK_KW_TRUE}, {"false", TOK_KW_FALSE},
     };
     for (size_t i = 0; i < sizeof(kws) / sizeof(kws[0]); i++) {
@@ -127,6 +133,7 @@ static Token next_token(Lexer *l) {
         l->pos += len;
         return make_token(TOK_STR, cur, len, line);
     }
+    if (cur[0] == '.' && cur[1] == '.') { l->pos += 2; return make_token(TOK_DOTDOT, "..", 2, line); }
     if (cur[0] == '-' && cur[1] == '>') { l->pos += 2; return make_token(TOK_ARROW, "->", 2, line); }
     if (cur[0] == '=' && cur[1] == '=') { l->pos += 2; return make_token(TOK_EQ, "==", 2, line); }
     if (cur[0] == '!' && cur[1] == '=') { l->pos += 2; return make_token(TOK_NEQ, "!=", 2, line); }
@@ -138,6 +145,7 @@ static Token next_token(Lexer *l) {
         case ':': return make_token(TOK_COLON, ":", 1, line);
         case ';': return make_token(TOK_SEMI, ";", 1, line);
         case ',': return make_token(TOK_COMMA, ",", 1, line);
+        case '.': return make_token(TOK_DOT, ".", 1, line);
         case '(': return make_token(TOK_LPAREN, "(", 1, line);
         case ')': return make_token(TOK_RPAREN, ")", 1, line);
         case '{': return make_token(TOK_LBRACE, "{", 1, line);
@@ -161,7 +169,10 @@ typedef enum {
     EXPR_BOOL,
     EXPR_STR,
     EXPR_VAR,
-    EXPR_BINARY
+    EXPR_UNARY,
+    EXPR_BINARY,
+    EXPR_CALL,
+    EXPR_FIELD
 } ExprKind;
 
 struct Expr {
@@ -170,13 +181,17 @@ struct Expr {
     char op[4];
     Expr *left;
     Expr *right;
+    Expr **args;
+    int arg_count;
 };
 
 typedef enum {
     STMT_LET,
     STMT_ASSIGN,
     STMT_IF,
+    STMT_ELIF,
     STMT_WHILE,
+    STMT_FOR,
     STMT_RETURN,
     STMT_PRINT,
     STMT_EXPR
@@ -186,7 +201,9 @@ struct Stmt {
     StmtKind kind;
     char *name;
     char *type_name;
+    Expr *target;
     Expr *expr;
+    Expr *range_end;
     Stmt **then_body;
     int then_count;
     Stmt **else_body;
@@ -196,6 +213,13 @@ struct Stmt {
 
 typedef struct {
     char *name;
+    char *type_name;
+} Param;
+
+typedef struct {
+    char *name;
+    Param *params;
+    int param_count;
     char *ret_type;
     Stmt *body;
 } FnDecl;
@@ -242,36 +266,107 @@ static Stmt *new_stmt(StmtKind k) {
 }
 
 static Expr *parse_expr(Parser *p);
+static Stmt *parse_stmt(Parser *p);
+static Stmt *parse_block(Parser *p);
+
+static Stmt *parse_if_chain(Parser *p, StmtKind head_kind) {
+    Stmt *s = new_stmt(head_kind);
+    s->expr = parse_expr(p);
+    Stmt *b = parse_block(p);
+    s->then_body = (Stmt **)malloc(sizeof(Stmt *));
+    if (!s->then_body) exit(1);
+    s->then_body[0] = b;
+    s->then_count = 1;
+
+    if (match(p, TOK_KW_ELIF)) {
+        Stmt *next_branch = parse_if_chain(p, STMT_ELIF);
+        s->else_body = (Stmt **)malloc(sizeof(Stmt *));
+        if (!s->else_body) exit(1);
+        s->else_body[0] = next_branch;
+        s->else_count = 1;
+    } else if (match(p, TOK_KW_ELSE)) {
+        Stmt *eb = parse_block(p);
+        s->else_body = (Stmt **)malloc(sizeof(Stmt *));
+        if (!s->else_body) exit(1);
+        s->else_body[0] = eb;
+        s->else_count = 1;
+    }
+    return s;
+}
+
+static Expr *parse_postfix(Parser *p, Expr *base) {
+    Expr *cur = base;
+    for (;;) {
+        if (match(p, TOK_LPAREN)) {
+            Expr *call = new_expr(EXPR_CALL);
+            call->left = cur;
+            int cap = 0;
+            if (p->cur.kind != TOK_RPAREN) {
+                do {
+                    if (call->arg_count == cap) {
+                        cap = cap ? cap * 2 : 4;
+                        call->args = (Expr **)realloc(call->args, (size_t)cap * sizeof(Expr *));
+                        if (!call->args) exit(1);
+                    }
+                    call->args[call->arg_count++] = parse_expr(p);
+                } while (match(p, TOK_COMMA));
+            }
+            expect(p, TOK_RPAREN, "')'");
+            cur = call;
+        } else if (match(p, TOK_DOT)) {
+            if (p->cur.kind != TOK_IDENT) {
+                fprintf(stderr, "parse error at line %d: expected field name after '.'\n", p->cur.line);
+                exit(1);
+            }
+            Expr *fld = new_expr(EXPR_FIELD);
+            fld->left = cur;
+            fld->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
+            advance(p);
+            cur = fld;
+        } else {
+            break;
+        }
+    }
+    return cur;
+}
 
 static Expr *parse_primary(Parser *p) {
+    Expr *e = NULL;
+    if (p->cur.kind == TOK_MINUS) {
+        advance(p);
+        e = new_expr(EXPR_UNARY);
+        snprintf(e->op, sizeof(e->op), "-");
+        e->left = parse_primary(p);
+        return parse_postfix(p, e);
+    }
     if (p->cur.kind == TOK_INT) {
-        Expr *e = new_expr(EXPR_INT);
+        e = new_expr(EXPR_INT);
         e->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
         advance(p);
-        return e;
+        return parse_postfix(p, e);
     }
     if (p->cur.kind == TOK_KW_TRUE || p->cur.kind == TOK_KW_FALSE) {
-        Expr *e = new_expr(EXPR_BOOL);
+        e = new_expr(EXPR_BOOL);
         e->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
         advance(p);
-        return e;
+        return parse_postfix(p, e);
     }
     if (p->cur.kind == TOK_STR) {
-        Expr *e = new_expr(EXPR_STR);
+        e = new_expr(EXPR_STR);
         e->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
         advance(p);
-        return e;
+        return parse_postfix(p, e);
     }
     if (p->cur.kind == TOK_IDENT) {
-        Expr *e = new_expr(EXPR_VAR);
+        e = new_expr(EXPR_VAR);
         e->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
         advance(p);
-        return e;
+        return parse_postfix(p, e);
     }
     if (match(p, TOK_LPAREN)) {
         Expr *inner = parse_expr(p);
         expect(p, TOK_RPAREN, "')'");
-        return inner;
+        return parse_postfix(p, inner);
     }
     fprintf(stderr, "parse error at line %d: unexpected token '%s' in expression\n",
             p->cur.line, p->cur.lexeme);
@@ -323,8 +418,6 @@ static Expr *parse_expr(Parser *p) {
     return parse_cmp(p);
 }
 
-static Stmt *parse_stmt(Parser *p);
-
 static Stmt *parse_block(Parser *p) {
     expect(p, TOK_LBRACE, "'{'");
     Stmt *head = NULL, *tail = NULL;
@@ -360,26 +453,33 @@ static Stmt *parse_stmt(Parser *p) {
         return s;
     }
     if (match(p, TOK_KW_IF)) {
-        Stmt *s = new_stmt(STMT_IF);
-        s->expr = parse_expr(p);
-        Stmt *b = parse_block(p);
-        s->then_body = &b->next;
-        s->then_body = (Stmt **)malloc(sizeof(Stmt *));
-        s->then_body[0] = b;
-        s->then_count = 1;
-        if (match(p, TOK_KW_ELSE)) {
-            Stmt *eb = parse_block(p);
-            s->else_body = (Stmt **)malloc(sizeof(Stmt *));
-            s->else_body[0] = eb;
-            s->else_count = 1;
-        }
-        return s;
+        return parse_if_chain(p, STMT_IF);
     }
     if (match(p, TOK_KW_WHILE)) {
         Stmt *s = new_stmt(STMT_WHILE);
         s->expr = parse_expr(p);
         Stmt *b = parse_block(p);
         s->then_body = (Stmt **)malloc(sizeof(Stmt *));
+        if (!s->then_body) exit(1);
+        s->then_body[0] = b;
+        s->then_count = 1;
+        return s;
+    }
+    if (match(p, TOK_KW_FOR)) {
+        Stmt *s = new_stmt(STMT_FOR);
+        if (p->cur.kind != TOK_IDENT) {
+            fprintf(stderr, "parse error at line %d: expected loop variable after for\n", p->cur.line);
+            exit(1);
+        }
+        s->name = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
+        advance(p);
+        expect(p, TOK_KW_IN, "'in'");
+        s->expr = parse_expr(p);
+        expect(p, TOK_DOTDOT, "'..'");
+        s->range_end = parse_expr(p);
+        Stmt *b = parse_block(p);
+        s->then_body = (Stmt **)malloc(sizeof(Stmt *));
+        if (!s->then_body) exit(1);
         s->then_body[0] = b;
         s->then_count = 1;
         return s;
@@ -399,19 +499,22 @@ static Stmt *parse_stmt(Parser *p) {
         return s;
     }
     if (p->cur.kind == TOK_IDENT) {
-        char *id = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
+        Expr *base = new_expr(EXPR_VAR);
+        base->text = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
         advance(p);
+        Expr *lhs = parse_postfix(p, base);
         if (match(p, TOK_ASSIGN)) {
             Stmt *s = new_stmt(STMT_ASSIGN);
-            s->name = id;
+            s->target = lhs;
+            if (lhs->kind == EXPR_VAR) {
+                s->name = xstrdup_n(lhs->text, strlen(lhs->text));
+            }
             s->expr = parse_expr(p);
             expect(p, TOK_SEMI, "';'");
             return s;
         }
         Stmt *s = new_stmt(STMT_EXPR);
-        Expr *e = new_expr(EXPR_VAR);
-        e->text = id;
-        s->expr = e;
+        s->expr = lhs;
         expect(p, TOK_SEMI, "';'");
         return s;
     }
@@ -429,6 +532,32 @@ static FnDecl parse_fn(Parser *p) {
     fn.name = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
     advance(p);
     expect(p, TOK_LPAREN, "'('");
+    int cap = 0;
+    if (p->cur.kind != TOK_RPAREN) {
+        do {
+            if (p->cur.kind != TOK_IDENT) {
+                fprintf(stderr, "parse error at line %d: expected parameter name\n", p->cur.line);
+                exit(1);
+            }
+            if (fn.param_count == cap) {
+                cap = cap ? cap * 2 : 4;
+                fn.params = (Param *)realloc(fn.params, (size_t)cap * sizeof(Param));
+                if (!fn.params) exit(1);
+            }
+            Param param = {0};
+            param.name = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
+            advance(p);
+            if (match(p, TOK_COLON)) {
+                if (p->cur.kind != TOK_IDENT) {
+                    fprintf(stderr, "parse error at line %d: expected parameter type\n", p->cur.line);
+                    exit(1);
+                }
+                param.type_name = xstrdup_n(p->cur.lexeme, strlen(p->cur.lexeme));
+                advance(p);
+            }
+            fn.params[fn.param_count++] = param;
+        } while (match(p, TOK_COMMA));
+    }
     expect(p, TOK_RPAREN, "')'");
     if (match(p, TOK_ARROW)) {
         if (p->cur.kind != TOK_IDENT) {
@@ -444,14 +573,36 @@ static FnDecl parse_fn(Parser *p) {
 
 static void print_expr(const Expr *e) {
     if (!e) return;
-    if (e->kind == EXPR_BINARY) {
-        printf("(%s ", e->op);
-        print_expr(e->left);
-        printf(" ");
-        print_expr(e->right);
-        printf(")");
-    } else {
-        printf("%s", e->text ? e->text : "?");
+    switch (e->kind) {
+        case EXPR_UNARY:
+            printf("(%s", e->op);
+            print_expr(e->left);
+            printf(")");
+            break;
+        case EXPR_BINARY:
+            printf("(%s ", e->op);
+            print_expr(e->left);
+            printf(" ");
+            print_expr(e->right);
+            printf(")");
+            break;
+        case EXPR_CALL:
+            printf("Call(");
+            print_expr(e->left);
+            for (int i = 0; i < e->arg_count; i++) {
+                printf(", ");
+                print_expr(e->args[i]);
+            }
+            printf(")");
+            break;
+        case EXPR_FIELD:
+            printf("Field(");
+            print_expr(e->left);
+            printf(".%s)", e->text ? e->text : "?");
+            break;
+        default:
+            printf("%s", e->text ? e->text : "?");
+            break;
     }
 }
 
@@ -465,24 +616,40 @@ static void print_stmts(const Stmt *s, int indent) {
                 printf(")\n");
                 break;
             case STMT_ASSIGN:
-                printf("Assign(%s = ", s->name);
+                printf("Assign(");
+                if (s->target) print_expr(s->target);
+                else printf("%s", s->name ? s->name : "?");
+                printf(" = ");
                 print_expr(s->expr);
                 printf(")\n");
                 break;
             case STMT_IF:
-                printf("If(");
+            case STMT_ELIF:
+                printf("%s(", (s->kind == STMT_ELIF) ? "Elif" : "If");
                 print_expr(s->expr);
                 printf(")\n");
                 if (s->then_count > 0) print_stmts(s->then_body[0], indent + 1);
                 if (s->else_count > 0) {
-                    for (int i = 0; i < indent; i++) printf("  ");
-                    printf("Else\n");
-                    print_stmts(s->else_body[0], indent + 1);
+                    if (s->else_body[0] && s->else_body[0]->kind == STMT_ELIF) {
+                        print_stmts(s->else_body[0], indent);
+                    } else {
+                        for (int i = 0; i < indent; i++) printf("  ");
+                        printf("Else\n");
+                        print_stmts(s->else_body[0], indent + 1);
+                    }
                 }
                 break;
             case STMT_WHILE:
                 printf("While(");
                 print_expr(s->expr);
+                printf(")\n");
+                if (s->then_count > 0) print_stmts(s->then_body[0], indent + 1);
+                break;
+            case STMT_FOR:
+                printf("For(%s in ", s->name ? s->name : "?");
+                print_expr(s->expr);
+                printf("..");
+                print_expr(s->range_end);
                 printf(")\n");
                 if (s->then_count > 0) print_stmts(s->then_body[0], indent + 1);
                 break;
@@ -533,9 +700,21 @@ int main(int argc, char **argv) {
     p.cur = next_token(&p.lex);
 
     FnDecl fn = parse_fn(&p);
-    printf("Fn %s -> %s\n", fn.name, fn.ret_type ? fn.ret_type : "void");
+    printf("Fn %s(", fn.name);
+    for (int i = 0; i < fn.param_count; i++) {
+        if (i > 0) printf(", ");
+        printf("%s%s%s", fn.params[i].name,
+               fn.params[i].type_name ? ": " : "",
+               fn.params[i].type_name ? fn.params[i].type_name : "");
+    }
+    printf(") -> %s\n", fn.ret_type ? fn.ret_type : "void");
     print_stmts(fn.body, 1);
 
+    for (int i = 0; i < fn.param_count; i++) {
+        free(fn.params[i].name);
+        free(fn.params[i].type_name);
+    }
+    free(fn.params);
     free(fn.name);
     free(fn.ret_type);
     free(p.cur.lexeme);

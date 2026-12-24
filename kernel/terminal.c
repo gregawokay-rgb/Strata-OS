@@ -202,6 +202,36 @@ void terminal_redraw(void) {
     int fill_r = wx + ww - 3;
     if (fill_r > 1920) fill_r = 1920;
 
+    int fill_l = content_l < 0 ? 0 : content_l;
+    int fill_t = content_t < 0 ? 0 : content_t;
+    int fill_b = content_b > 1080 ? 1080 : content_b;
+    const uint32_t term_alpha = 205U;
+    const uint32_t term_inv = 255U - term_alpha;
+    const uint32_t term_r_fg = 0x06U * term_alpha;
+    const uint32_t term_g_fg = 0x0BU * term_alpha;
+    const uint32_t term_b_fg = 0x16U * term_alpha;
+    for (int py = fill_t; py < fill_b; py++) {
+        uint32_t *row = fb + (size_t)py * pitch;
+        for (int px = fill_l; px < fill_r; px++) {
+            uint32_t bg = row[px];
+            uint32_t pr = term_r_fg + ((bg >> 16) & 0xFFU) * term_inv;
+            uint32_t pg = term_g_fg + ((bg >> 8) & 0xFFU) * term_inv;
+            uint32_t pb = term_b_fg + (bg & 0xFFU) * term_inv;
+            uint32_t r = (pr + 1U + (pr >> 8)) >> 8;
+            uint32_t g = (pg + 1U + (pg >> 8)) >> 8;
+            uint32_t b = (pb + 1U + (pb >> 8)) >> 8;
+            row[px] = 0xFF000000U | (r << 16) | (g << 8) | b;
+        }
+    }
+    if (fill_t < fill_b) {
+        uint32_t *top_row = fb + (size_t)fill_t * pitch;
+        for (int px = fill_l; px < fill_r; px++) {
+            top_row[px] = vbe_blend_pixel(0x38BDF8U, top_row[px], 130U);
+        }
+    }
+
+
+
 
 
 
@@ -235,7 +265,7 @@ void terminal_redraw(void) {
         }
         if (idx == cursor_y && scroll_offset == 0 && row < vis) {
             if (cursor_on) {
-                term_draw_caret(cx + 1, line_y + 1, row_step - 3, fb, pitch,
+                term_draw_caret(cx + 1, line_y, row_step - 2, fb, pitch,
                                 content_l, content_t, content_r, content_b);
             }
         }

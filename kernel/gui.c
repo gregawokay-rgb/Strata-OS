@@ -9,13 +9,14 @@ void gui_init(void) {
 
     if (!fb) return;
 
-    for (int i = 0; i < 1024 * 768; i++) {
-        fb[i] = 0xFF008080;
+    for (size_t i = 0; i < (size_t)1024u * 768u; i++) {
+        fb[i] = 0xFF008080U;
     }
 
     for (int y = 738; y < 768; y++) {
+        uint32_t *row = fb + ((size_t)y * 1024u);
         for (int x = 0; x < 1024; x++) {
-            fb[y * 1024 + x] = 0xFFC0C0C0;
+            row[x] = 0xFFC0C0C0U;
         }
     }
 }

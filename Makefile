@@ -37,7 +37,7 @@ login_bg.raw: True_Strata_Login.png
 
 wallpaper.raw: wallpaper.png
 	@echo "[CONVERT] Converting wallpaper.png to raw BGRA 1920x1080 via Python..."
-	@python3 -c "import sys, subprocess; exec(\"try:\n    from PIL import Image\nexcept ImportError:\n    subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'pillow', '--quiet', '--user'])\n    from PIL import Image\nimg = Image.open('wallpaper.png').resize((1920,1080)).convert('RGBA')\nr, g, b, a = img.split()\nimg = Image.merge('RGBA', (b, g, r, a))\nopen('wallpaper.raw', 'wb').write(img.tobytes())\")"
+	@python3 -c "import sys, subprocess; exec(\"try:\n    from PIL import Image\nexcept ImportError:\n    subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'pillow', '--quiet', '--user'])\n    from PIL import Image\nimg = Image.open('wallpaper.png').resize((1920, 1080)).convert('RGBA')\nr, g, b, a = img.split()\nimg = Image.merge('RGBA', (b, g, r, a))\nopen('wallpaper.raw', 'wb').write(img.tobytes())\")"
 
 # Automatically convert PNG icons to raw 32x32 BGRA buffers with R/B channel swap
 %.raw: %.png
@@ -56,16 +56,20 @@ kernel/%.o: kernel/%.c
 	@echo "[CC]  $(CC) $(CFLAGS) -c $< -o $@"
 	@$(CC) $(CFLAGS) -c $< -o $@
 
+COMPAT_OBJS = kernel/mm_compat.o kernel/syscall_compat.o kernel/elf_loader.o \
+              kernel/driver_core.o kernel/vfs_core.o kernel/compat_demo.o
+
 OBJS = kernel/entry.o kernel/isr.o kernel/switch.o \
        kernel/background.o kernel/compositor.o browser.o computer.o recycle.o kernel/notepad.o kernel/terminal.o \
        kernel/desktop.o kernel/disk.o kernel/elf.o kernel/spk.o kernel/fat.o kernel/fs.o \
        kernel/gui.o kernel/idt.o kernel/kernel.o kernel/keyboard.o kernel/memory.o \
        kernel/mouse.o kernel/net.o kernel/net_stack.o kernel/process.o kernel/ipc.o kernel/rtc.o kernel/scheduler.o \
-       kernel/shell.o kernel/shutdown_dialog.o kernel/socket.o kernel/startmenu.o kernel/taskbar.o \
+       kernel/shell.o kernel/strata_vtx.o kernel/strat_term.o kernel/shutdown_dialog.o kernel/socket.o kernel/startmenu.o kernel/taskbar.o \
        kernel/taskmanager.o kernel/usermode.o kernel/vbe.o \
        kernel/vga.o kernel/window.o kernel/sound.o kernel/paging.o kernel/about.o kernel/acpi.o \
        kernel/filemanager.o kernel/settings.o kernel/session.o kernel/boot_log.o \
        kernel/browser.o kernel/pci.o kernel/virtio_net.o kernel/http.o kernel/sha256.o kernel/tls12.o kernel/hmac_sha256.o kernel/usb.o \
+       $(COMPAT_OBJS) \
        settings.o notepad.o terminal.o taskmgr.o
 
 -include $(OBJS:.o=.d)
@@ -125,3 +129,7 @@ test: all
 		-serial stdio \
 		-drive file=disk.img,format=raw,if=ide \
 		-no-reboot || true
+
+strat_eval: stratanium/eval.c
+	@echo "[CC] Building Stratanium evaluator strat_eval..."
+	$(CC) -O2 -Wall -Wextra -g stratanium/eval.c -o strat_eval

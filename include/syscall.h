@@ -1,30 +1,34 @@
-#ifndef SYSCALL_H
-#define SYSCALL_H
+#ifndef STRATA_SYSCALL_H
+#define STRATA_SYSCALL_H
 
 #include <stdint.h>
+#include <stddef.h>
 
-#define SYS_EXIT        0U
-#define SYS_WRITE       1U
-#define SYS_READ        2U
-#define SYS_YIELD       3U
-#define SYS_GETPID      4U
-#define SYS_READ_FILE   5U
-#define SYS_WRITE_FILE  6U
-#define SYS_IPC_SEND    7U
-#define SYS_IPC_RECV    8U
+enum {
+    SYS_EXIT       = 0,
+    SYS_GETPID     = 1,
+    SYS_YIELD      = 2,
+    SYS_READ       = 3,
+    SYS_WRITE      = 4,
+    SYS_OPEN       = 5,
+    SYS_CLOSE      = 6,
+    SYS_BRK        = 7,
+    SYS_MMAP       = 8,
+    SYS_READ_FILE  = 9,
+    SYS_WRITE_FILE = 10,
+    SYS_IPC_SEND   = 11,
+    SYS_IPC_RECV   = 12
+};
 
-typedef struct registers {
-uint64_t rax;
-uint64_t rbx;
-uint64_t rcx;
-uint64_t rdx;
-uint64_t rsi;
-uint64_t rdi;
-uint64_t rbp;
-uint64_t rsp;
-} registers_t;
+typedef struct {
+    uint64_t r15, r14, r13, r12, r11, r10, r9, r8;
+    uint64_t rbp, rdi, rsi, rdx, rcx, rbx, rax;
+    uint64_t int_no, err_code;
+    uint64_t rip, cs, rflags, rsp, ss;
+} syscall_frame_t;
 
-void syscall_init(void);
-void syscall_handler(registers_t *regs);
+typedef syscall_frame_t registers_t;
+
+long syscall_dispatch(syscall_frame_t *frame);
 
 #endif
