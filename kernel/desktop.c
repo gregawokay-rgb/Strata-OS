@@ -2,6 +2,58 @@
 #include "../include/window.h"
 #include "../include/vbe.h"
 #include "../include/terminal.h"
+static void dt_fill_glass_pill(uint32_t *fb, uint32_t pitch, int x0, int y0, int w, int h, int r,
+                               uint32_t col, uint8_t alpha, int min_x, int min_y, int max_x, int max_y) {
+    if (!fb || w <= 0 || h <= 0 || alpha == 0) return;
+    if (r < 0) r = 0;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+
+    int y_lo = min_y > 0 ? min_y : 0;
+    int y_hi = max_y < 1079 ? max_y : 1079;
+    int x_lo = min_x > 0 ? min_x : 0;
+    int x_hi = max_x < 1919 ? max_x : 1919;
+
+    int dy_start = y_lo - y0;
+    int dy_end = y_hi - y0 + 1;
+    if (dy_start < 0) dy_start = 0;
+    if (dy_end > h) dy_end = h;
+
+    int dx_start = x_lo - x0;
+    int dx_end = x_hi - x0 + 1;
+    if (dx_start < 0) dx_start = 0;
+    if (dx_end > w) dx_end = w;
+    if (dy_start >= dy_end || dx_start >= dx_end) return;
+
+    int r2 = r * r;
+    int r2_soft = (r2 * 7) / 10;
+    uint8_t alpha_soft = (uint8_t)(((uint32_t)alpha * 65U) / 100U);
+
+    for (int dy = dy_start; dy < dy_end; dy++) {
+        int py = y0 + dy;
+        uint32_t *row = fb + (size_t)py * pitch;
+        int cy = 0;
+        if (dy < r) cy = r - dy;
+        else if (dy >= h - r) cy = dy - (h - 1 - r);
+        int cy2 = cy * cy;
+
+        for (int dx = dx_start; dx < dx_end; dx++) {
+            int px = x0 + dx;
+            int cx = 0;
+            if (dx < r) cx = r - dx;
+            else if (dx >= w - r) cx = dx - (w - 1 - r);
+
+            uint8_t a = alpha;
+            if (cx > 0 && cy > 0) {
+                int dist2 = cx * cx + cy2;
+                if (dist2 > r2) continue;
+                if (dist2 > r2_soft) a = alpha_soft;
+            }
+            row[px] = vbe_blend_pixel(col, row[px], a);
+        }
+    }
+}
+
 
 extern Window terminal_win;
 extern Window taskmgr_win;
@@ -63,16 +115,19 @@ typedef struct {
     Window *win;
     unsigned char *raw_data;
     int is_notepad;
+    const char *elf_path;
 } DesktopIcon;
 
+extern int elf_run_executable(const char *filename);
+
 static DesktopIcon icons[] = {
-    { "My Computer", 44, 38,  &filemanager_win, _binary_computer_raw_start, 0 },
-    { "Task Mgr",    44, 148, &taskmgr_win,     _binary_taskmgr_raw_start,  0 },
-    { "Settings",    44, 258, &settings_win,    _binary_settings_raw_start, 0 },
-    { "Recycle",     44, 368, 0,                _binary_recycle_raw_start,  0 },
-    { "Notepad",     44, 478, 0,                _binary_notepad_raw_start,  1 },
-    { "Terminal",    44, 588, &terminal_win,    _binary_terminal_raw_start, 0 },
-    { "Browser",     44, 698, &browser_win,     _binary_browser_raw_start,  0 }
+    { "My Computer", 44, 38,  &filemanager_win, _binary_computer_raw_start, 0, 0 },
+    { "Task Mgr",    44, 148, &taskmgr_win,     _binary_taskmgr_raw_start,  0, 0 },
+    { "Settings",    44, 258, &settings_win,    _binary_settings_raw_start, 0, 0 },
+    { "Recycle",     44, 368, 0,                _binary_recycle_raw_start,  0, 0 },
+    { "Notepad",     44, 478, 0,                _binary_notepad_raw_start,  1, 0 },
+    { "Terminal",    44, 588, &terminal_win,    _binary_terminal_raw_start, 0, 0 },
+    { "Browser",     44, 698, &browser_win,     _binary_browser_raw_start,  0, 0 }
 };
 #define NUM_ICONS (sizeof(icons) / sizeof(icons[0]))
 
@@ -101,13 +156,20 @@ static void icon_bounds(const DesktopIcon *ic, int *out_l, int *out_t, int *out_
     } else {
         text_w = vbe_measure_smooth_string(ic->name, 1);
     }
-    int text_x = ix + 16 - (text_w / 2);
-    if (text_x < 4) text_x = 4;
+    int center_x = ix + 16;
+    int text_x = center_x - (text_w / 2);
+    if (text_x < 10) text_x = 10;
 
-    int l = (ix < text_x ? ix : text_x) - 4;
-    int r = ((ix + 32) > (text_x + text_w) ? (ix + 32) : (text_x + text_w)) + 4;
-    int t = iy - 2;
-    int b = iy + 52;
+    int half_span = (text_w + 16) / 2;
+    if (half_span < 22) half_span = 22;
+    int l = center_x - half_span;
+    int r = center_x + half_span;
+    if (l < 6) {
+        r += (6 - l);
+        l = 6;
+    }
+    int t = iy - 4;
+    int b = iy + 53;
 
     if (out_l) *out_l = l;
     if (out_t) *out_t = t;
@@ -118,6 +180,11 @@ static void icon_bounds(const DesktopIcon *ic, int *out_l, int *out_t, int *out_
 
 static Window* launch_icon_window(DesktopIcon *ic) {
     if (!ic) return 0;
+    if (ic->elf_path && ic->elf_path[0] != '\0') {
+        if (elf_run_executable(ic->elf_path) == 0) {
+            return ic->win;
+        }
+    }
     if (ic->is_notepad) {
         Window *nw = notepad_spawn("notes.txt", "Strata os notepad\n");
         if (nw) {
@@ -204,30 +271,6 @@ void desktop_draw_icons(void) {
         icon_bounds(&icons[i], &box_l, &box_t, &box_r, &box_b, &text_x);
 
         int hovered = (mouse_x >= box_l && mouse_x <= box_r && mouse_y >= box_t && mouse_y <= box_b);
-        if (hovered) {
-            int x0 = box_l < 0 ? 0 : box_l;
-            int x1 = box_r >= 1920 ? 1919 : box_r;
-            int y0 = box_t < 0 ? 0 : box_t;
-            int y1 = box_b >= 1080 ? 1079 : box_b;
-            const uint32_t h_alpha = 84U;
-            const uint32_t h_inv = 255U - h_alpha;
-            const uint32_t h_r = 0x3BU;
-            const uint32_t h_g = 0x82U;
-            const uint32_t h_b = 0xF6U;
-            for (int y = y0; y <= y1; y++) {
-                uint32_t *row = fb + (size_t)y * pitch;
-                for (int x = x0; x <= x1; x++) {
-                    uint32_t bg = row[x];
-                    uint32_t pr = h_r * h_alpha + ((bg >> 16) & 0xFFU) * h_inv;
-                    uint32_t pg = h_g * h_alpha + ((bg >> 8) & 0xFFU) * h_inv;
-                    uint32_t pb = h_b * h_alpha + (bg & 0xFFU) * h_inv;
-                    uint32_t r = (pr + 1U + (pr >> 8)) >> 8;
-                    uint32_t g = (pg + 1U + (pg >> 8)) >> 8;
-                    uint32_t b = (pb + 1U + (pb >> 8)) >> 8;
-                    row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
-                }
-            }
-        }
 
         const uint32_t *raw32 = (const uint32_t *)icons[i].raw_data;
         if (raw32) {
@@ -242,7 +285,9 @@ void desktop_draw_icons(void) {
                 for (int rx = rx_start; rx < rx_end; rx++) {
                     uint32_t pixel = src_row[rx];
                     uint32_t a = (pixel >> 24) & 0xFFU;
-                    if (a > 10U) {
+                    if (a >= 250U) {
+                        dest_row[rx] = 0xFF000000U | (pixel & 0x00FFFFFFU);
+                    } else if (a > 10U) {
                         uint32_t *dest = &dest_row[rx];
                         *dest = vbe_blend_pixel(pixel & 0x00FFFFFFU, *dest, (uint8_t)a);
                     }
@@ -250,38 +295,44 @@ void desktop_draw_icons(void) {
             }
         }
 
-        vbe_draw_smooth_string(text_x, iy + 34, icons[i].name, 1, 0xFFFFFF, fb, pitch, 0, 28, 1920, 1036);
+        int center_x = ix + 16;
+        int label_w = vbe_measure_smooth_string(icons[i].name, 1);
+        int draw_text_x = center_x - (label_w / 2);
+        if (draw_text_x < 6) draw_text_x = 6;
+        vbe_draw_smooth_string(draw_text_x, iy + 34, icons[i].name, 1, hovered ? 0x7DD3FC : 0xF8FAFC, fb, pitch, 0, 28, 1920, 1036);
     }
 
-    int wx = 30;
-    int wy = 930;
+    int wx = 28;
+    int wy = 922;
 
     int w_x0 = wx < 0 ? 0 : wx;
-    int w_x1 = wx + 360 > 1920 ? 1920 : wx + 360;
+    int w_x1 = wx + 500 > 1920 ? 1920 : wx + 500;
     int w_y0 = wy < 0 ? 0 : wy;
-    int w_y1 = wy + 68 > 1080 ? 1080 : wy + 68;
-    const uint32_t w_alpha = 168U;
+    int w_y1 = wy + 76 > 1080 ? 1080 : wy + 76;
+    const uint32_t w_alpha = 176U;
     const uint32_t w_inv = 255U - w_alpha;
-    const uint32_t w_r = 0x0FU;
-    const uint32_t w_g = 0x17U;
-    const uint32_t w_b = 0x2AU;
+    const uint32_t w_r_fg = 0x0FU * w_alpha;
+    const uint32_t w_g_fg = 0x17U * w_alpha;
+    const uint32_t w_b_fg = 0x2AU * w_alpha;
     for (int y = w_y0; y < w_y1; y++) {
         uint32_t *row = fb + (size_t)y * pitch;
         for (int x = w_x0; x < w_x1; x++) {
             uint32_t bg = row[x];
-            uint32_t pr = w_r * w_alpha + ((bg >> 16) & 0xFFU) * w_inv;
-            uint32_t pg = w_g * w_alpha + ((bg >> 8) & 0xFFU) * w_inv;
-            uint32_t pb = w_b * w_alpha + (bg & 0xFFU) * w_inv;
+            uint32_t pr = w_r_fg + ((bg >> 16) & 0xFFU) * w_inv;
+            uint32_t pg = w_g_fg + ((bg >> 8) & 0xFFU) * w_inv;
+            uint32_t pb = w_b_fg + (bg & 0xFFU) * w_inv;
             uint32_t r = (pr + 1U + (pr >> 8)) >> 8;
             uint32_t g = (pg + 1U + (pg >> 8)) >> 8;
             uint32_t b = (pb + 1U + (pb >> 8)) >> 8;
             row[x] = 0xFF000000U | (r << 16) | (g << 8) | b;
         }
     }
+    dt_fill_glass_pill(fb, pitch, wx + 8, wy + 1, 240, 2, 1, 0x60A5FA, 190, 0, 28, 1919, 1035);
+    dt_fill_glass_pill(fb, pitch, wx + 254, wy + 1, 236, 2, 1, 0xA855F7, 165, 0, 28, 1919, 1035);
 
-    vbe_draw_smooth_string(wx + 14, wy + 5, global_weather_text, 1, 0xF8FAFC, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
-    vbe_draw_smooth_string(wx + 14, wy + 24, global_live_date_text, 1, 0x93C5FD, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
-    vbe_draw_smooth_string(wx + 14, wy + 43, global_live_place_text, 1, 0x86EFAC, fb, pitch, wx + 4, wy + 2, wx + 354, wy + 66);
+    vbe_draw_smooth_string(wx + 14, wy + 5, global_weather_text, 1, 0xF8FAFC, fb, pitch, wx + 4, wy + 2, wx + 492, wy + 70);
+    vbe_draw_smooth_string(wx + 14, wy + 24, global_live_date_text, 1, 0x93C5FD, fb, pitch, wx + 4, wy + 2, wx + 492, wy + 70);
+    vbe_draw_smooth_string(wx + 14, wy + 43, global_live_place_text, 1, 0x86EFAC, fb, pitch, wx + 4, wy + 2, wx + 492, wy + 70);
 }
 
 Window* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down) {
@@ -299,12 +350,11 @@ Window* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down) {
                 icon_off_x = mouse_x - icons[i].x;
                 icon_off_y = mouse_y - icons[i].y;
 
-                if (last_clicked_icon == (int)i && (desktop_tick - last_icon_click_tick) < 50) {
+                if (last_clicked_icon != (int)i || (desktop_tick - last_icon_click_tick) >= 15) {
                     target_win = launch_icon_window(&icons[i]);
-                    last_clicked_icon = -1;
-                } else {
                     last_clicked_icon = (int)i;
                     last_icon_click_tick = desktop_tick;
+                } else {
                     target_win = icons[i].win;
                 }
                 break;

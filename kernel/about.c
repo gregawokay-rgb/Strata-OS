@@ -1,6 +1,29 @@
 #include <stdint.h>
 #include "../include/window.h"
 #include "../include/vbe.h"
+static void about_fill_rounded(uint32_t *fb, uint32_t pitch, int x0, int y0, int w, int h, int r, uint32_t col, int wx, int wy, int ww, int wh) {
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    int r2 = r * r;
+    for (int dy = 0; dy < h; dy++) {
+        int py = y0 + dy;
+        if (py < wy + 32 || py >= wy + wh - 4 || py < 0 || py >= 1080) continue;
+        for (int dx = 0; dx < w; dx++) {
+            int px = x0 + dx;
+            if (px < wx + 4 || px >= wx + ww - 4 || px < 0 || px >= 1920) continue;
+            int cx = 0;
+            if (dx < r) cx = r - dx;
+            else if (dx >= w - r) cx = dx - (w - 1 - r);
+            int cy = 0;
+            if (dy < r) cy = r - dy;
+            else if (dy >= h - r) cy = dy - (h - 1 - r);
+            if (cx > 0 && cy > 0 && (cx * cx + cy * cy) > r2) continue;
+            fb[(size_t)py * pitch + (size_t)px] = col;
+        }
+    }
+}
+
 
 extern Window about_win;
 
@@ -34,17 +57,18 @@ void about_draw(void) {
     for (int py = wy + 32; py < wy + wh - 4; py++) {
         for (int px = wx + 4; px < wx + ww - 4; px++) {
             if (px >= 0 && px < 1920 && py >= 0 && py < 1080) {
-                ((uint32_t*)fb)[py * pitch + px] = 0xC0C0C0;
+                ((uint32_t*)fb)[py * pitch + px] = 0x0F172A;
             }
         }
     }
 
-    about_draw_string(wx + 16, wy + 40,  "=================================", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 56,  "Strata operating system", 0x000080, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 72,  "=================================", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 100, "Version: 1.0.4-release (64-bit)", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 120, "Kernel: Preemptive multitasking", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 140, "Gui: Custom VBE window manager", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 160, "Storage: FAT16 / disk driver active", 0x000000, fb, pitch, wx, wy, ww, wh);
-    about_draw_string(wx + 16, wy + 200, "Inspired by classic Win95/Unix designs.", 0x444444, fb, pitch, wx, wy, ww, wh);
+    about_fill_rounded(fb, pitch, wx + 12, wy + 38, ww - 24, 38, 10, 0x1E293B, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 49, "Strata Operating System", 0x38BDF8, fb, pitch, wx, wy, ww, wh);
+
+    about_fill_rounded(fb, pitch, wx + 12, wy + 86, ww - 24, 96, 10, 0x162032, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 98,  "Version: 1.0.4-release (64-bit)", 0xF8FAFC, fb, pitch, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 118, "Kernel: Preemptive multitasking", 0xE2E8F0, fb, pitch, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 138, "GUI: Custom VBE window manager", 0xE2E8F0, fb, pitch, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 158, "Storage: FAT16 / disk driver active", 0xE2E8F0, fb, pitch, wx, wy, ww, wh);
+    about_draw_string(wx + 22, wy + 196, "Modernized dark-slate desktop environment.", 0x94A3B8, fb, pitch, wx, wy, ww, wh);
 }

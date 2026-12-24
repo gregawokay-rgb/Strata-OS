@@ -57,6 +57,8 @@ static inline unsigned int inl(unsigned short port) {
 extern void vbe_set_framebuffer(unsigned int addr);
 extern uint32_t *vbe_get_framebuffer(void);
 extern void vbe_swap_buffers(void);
+extern void vbe_mark_dirty(int x, int y, int w, int h);
+extern void vbe_swap_dirty(void);
 extern uint32_t vbe_get_pitch(void);
 extern void paging_init(unsigned int fb_addr);
 extern void run_verbose_boot_sequence(void);
@@ -91,6 +93,8 @@ extern void filemanager_handle_key(char c);
 extern void settings_draw(void);
 extern void settings_handle_click(int mx, int my);
 extern void mouse_draw(void);
+extern void mouse_update_fast(void);
+extern void mouse_invalidate_save(void);
 extern void desktop_draw_icons(void);
 extern window_t* desktop_update_dragging(int mouse_x, int mouse_y, int mouse_down);
 extern void idt_init(void);
@@ -227,21 +231,23 @@ void kernel_main(unsigned int magic, void *mboot_info) {
     acpi_init();
     syscall_init();
     notepad_pool_init();
+    extern void strata_compat_init(void);
     fs_init();
+    strata_compat_init();
 
-    window_create(&terminal_win, 60, 60, 800, 500, "Strata os terminal");
+    window_create(&terminal_win, 60, 60, 800, 500, "Strata OS Terminal");
     if (!strata_recovery_flag) {
         net_stack_init();
         usb_init();
     }
     terminal_win.visible = 1;
-    window_create(&taskmgr_win, 450, 200, 500, 350, "Strata task manager");
+    window_create(&taskmgr_win, 450, 200, 500, 350, "Strata OS Task Manager");
     taskmgr_win.visible = 0;
-    window_create(&filemanager_win, 150, 150, 600, 400, "File manager - C:\\");
+    window_create(&filemanager_win, 150, 150, 600, 400, "Strata OS File Manager");
     filemanager_win.visible = 0;
-    window_create(&settings_win, 250, 220, 520, 300, "Settings");
+    window_create(&settings_win, 250, 220, 520, 300, "Strata OS Settings");
     settings_win.visible = 0;
-    window_create(&about_win, 350, 280, 420, 260, "About Strata os");
+    window_create(&about_win, 350, 280, 420, 260, "About Strata OS");
     about_win.visible = 0;
 
     browser_init();
@@ -273,9 +279,8 @@ void kernel_main(unsigned int magic, void *mboot_info) {
     static uint32_t frame_tick = 0;
     static uint32_t prev_blink_bucket = 999999u;
     static int needs_redraw = 1;
+                mouse_invalidate_save();
     static window_t *dragged_win = 0;
-    static int drag_offset_x = 0;
-    static int drag_offset_y = 0;
     static window_t *resizing_win = 0;
     static int resize_edge = 0; /* 1=left, 2=right, 4=bottom */
     static int prev_resize_mode = 0;
@@ -302,6 +307,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         if ((resizing_win ? 1 : hover_mode) != prev_resize_mode) {
             prev_resize_mode = (resizing_win ? 1 : hover_mode);
             needs_redraw = 1;
+                mouse_invalidate_save();
         }
         net_poll();
         if ((frame_tick & 15u) == 0) {
@@ -314,23 +320,20 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         if (cur_locked != prev_locked) {
             prev_locked = cur_locked;
             needs_redraw = 1;
+                mouse_invalidate_save();
         }
         if (blink_bucket != prev_blink_bucket) {
             prev_blink_bucket = blink_bucket;
             if (!session_is_locked() && terminal_win.visible && !terminal_win.minimized) {
                 needs_redraw = 1;
+                mouse_invalidate_save();
             }
         }
+        int cursor_only_move = 0;
         if (mouse_x != prev_mouse_x || mouse_y != prev_mouse_y) {
-            int dx = mouse_x - prev_mouse_x;
-            int dy = mouse_y - prev_mouse_y;
-            if (dx < 0) dx = -dx;
-            if (dy < 0) dy = -dy;
-            if (prev_mouse_x < 0 || dx >= 4 || dy >= 4) {
-                prev_mouse_x = mouse_x;
-                prev_mouse_y = mouse_y;
-                needs_redraw = 1;
-            }
+            prev_mouse_x = mouse_x;
+            prev_mouse_y = mouse_y;
+            cursor_only_move = 1;
         }
 
         if (!shutdown_dialog_is_open() && mouse_x >= 0 && mouse_x <= 1920 && mouse_y >= 0 && mouse_y <= 1080) {
@@ -351,12 +354,14 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                 clicked_icon_win->minimized = 0;
                 clicked_icon_win->visible = 1;
                 needs_redraw = 1;
+                mouse_invalidate_save();
             }
         }
 
         char key = get_last_keypress();
         if (key != 0) {
             needs_redraw = 1;
+                mouse_invalidate_save();
             if (session_is_locked()) {
                 session_handle_key(key);
                 key = 0;
@@ -380,6 +385,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                 if (cand && cand->visible && !cand->minimized) {
                     bring_to_front(win_idx);
                     needs_redraw = 1;
+                mouse_invalidate_save();
                     break;
                 }
             }
@@ -405,10 +411,12 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         if (clicked && session_is_locked()) {
             session_handle_click(mouse_x, mouse_y);
             needs_redraw = 1;
+                mouse_invalidate_save();
         } else if (clicked && !session_is_locked() && (terminal_handle_scrollbar_click(mouse_x, mouse_y) || browser_handle_scrollbar_click(mouse_x, mouse_y))) {
             needs_redraw = 1;
+                mouse_invalidate_save();
         } else if (clicked && !session_is_locked()) {
-            needs_redraw = 1;
+                mouse_invalidate_save();
             if (shutdown_dialog_is_open()) {
                 shutdown_dialog_handle_click(mouse_x, mouse_y);
             } else if (mouse_y < 28) {
@@ -435,6 +443,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                         resize_edge = edge_hit;
                         dragged_win = 0;
                         needs_redraw = 1;
+                mouse_invalidate_save();
                         break;
                     }
                     if (win->visible && !win->minimized && mouse_x >= win->x && mouse_x <= win->x + win->width &&
@@ -455,48 +464,86 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                             browser_handle_click(mouse_x, mouse_y);
                         }
 
-                        int close_x1 = win->width - 26, close_x2 = win->width - 8;
-                        int max_x1   = win->width - 44, max_x2   = win->width - 26;
-                        int min_x1   = win->width - 62, min_x2   = win->width - 44;
-                        int btn_y1   = 8,               btn_y2   = 24;
-
-                        if (mouse_x >= win->x + close_x1 && mouse_x <= win->x + close_x2 &&
-                            mouse_y >= win->y + btn_y1 && mouse_y <= win->y + btn_y2) {
+                        int hit = window_hit_test(win, mouse_x, mouse_y);
+                        if (hit == WIN_HIT_CLOSE) {
                             win->visible = 0;
-                            dragged_win = 0;
-                        } else if (mouse_x >= win->x + max_x1 && mouse_x <= win->x + max_x2 &&
-                                   mouse_y >= win->y + btn_y1 && mouse_y <= win->y + btn_y2) {
+                            win->dragging = 0;
+                            win->pressed_btn = WIN_HIT_NONE;
+                            if (dragged_win == win) dragged_win = 0;
+                        } else if (hit == WIN_HIT_MAXIMIZE) {
                             if (win->maximized) {
-                                win->x = win->prev_x; win->y = win->prev_y;
-                                win->width = win->prev_w; win->height = win->prev_h;
+                                win->x = win->prev_x;
+                                win->y = win->prev_y;
+                                win->width = win->prev_w;
+                                win->height = win->prev_h;
                                 win->maximized = 0;
                             } else {
-                                win->prev_x = win->x; win->prev_y = win->y;
-                                win->prev_w = win->width; win->prev_h = win->height;
-                                win->x = 0; win->y = 28; win->width = 1920; win->height = 1008;
+                                win->prev_x = win->x;
+                                win->prev_y = win->y;
+                                win->prev_w = win->width;
+                                win->prev_h = win->height;
+                                win->x = 0;
+                                win->y = 28;
+                                win->width = 1920;
+                                win->height = 1008;
                                 win->maximized = 1;
+                                win->dragging = 0;
+                                if (dragged_win == win) dragged_win = 0;
                             }
-                        } else if (mouse_x >= win->x + min_x1 && mouse_x <= win->x + min_x2 &&
-                                   mouse_y >= win->y + btn_y1 && mouse_y <= win->y + btn_y2) {
+                        } else if (hit == WIN_HIT_MINIMIZE) {
                             win->minimized = 1;
-                            dragged_win = 0;
-                        } else if (mouse_y >= win->y && mouse_y <= win->y + 25) {
+                            win->dragging = 0;
+                            win->pressed_btn = WIN_HIT_NONE;
+                            if (dragged_win == win) dragged_win = 0;
+                        } else if (hit == WIN_HIT_TITLEBAR ||
+                                   (mouse_y >= win->y && mouse_y < win->y + WIN_TITLEBAR_HEIGHT)) {
                             if (win->maximized) {
                                 win->maximized = 0;
-                                win->width = win->prev_w; win->height = win->prev_h;
+                                win->width = win->prev_w;
+                                win->height = win->prev_h;
                                 win->x = mouse_x - (win->width / 2);
-                                win->y = win->prev_y;
+                                win->y = 28;
                             }
+                            window_begin_drag(win, mouse_x, mouse_y);
                             dragged_win = win;
-                            drag_offset_x = mouse_x - win->x;
-                            drag_offset_y = mouse_y - win->y;
                         }
                         needs_redraw = 1;
+                mouse_invalidate_save();
                         break;
                     }
                 }
                 if (!handled && start_menu_is_open()) {
                     start_menu_close();
+                    needs_redraw = 1;
+                }
+            }
+        }
+
+        if (!session_is_locked() && !shutdown_dialog_is_open()) {
+            window_t *hovered_win = 0;
+            int hovered_btn = WIN_HIT_NONE;
+            for (int i = total_windows - 1; i >= 0; i--) {
+                window_t *w = window_list[z_order[i]];
+                if (!w || !w->visible || w->minimized) continue;
+                int h = window_hit_test(w, mouse_x, mouse_y);
+                if (h == WIN_HIT_CLOSE || h == WIN_HIT_MAXIMIZE || h == WIN_HIT_MINIMIZE) {
+                    hovered_win = w;
+                    hovered_btn = h;
+                    break;
+                }
+                if (mouse_x >= w->x && mouse_x < w->x + w->width &&
+                    mouse_y >= w->y && mouse_y < w->y + w->height) {
+                    break;
+                }
+            }
+            for (int i = 0; i < total_windows; i++) {
+                window_t *w = window_list[i];
+                if (!w) continue;
+                int next_hover = (w == hovered_win) ? hovered_btn : WIN_HIT_NONE;
+                if (w->hover_btn != next_hover) {
+                    w->hover_btn = next_hover;
+                    needs_redraw = 1;
+                mouse_invalidate_save();
                 }
             }
         }
@@ -524,6 +571,7 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                     resizing_win->height = nh;
                 }
                 needs_redraw = 1;
+                mouse_invalidate_save();
             } else {
                 resizing_win = 0;
                 resize_edge = 0;
@@ -531,23 +579,31 @@ void kernel_main(unsigned int magic, void *mboot_info) {
         }
         if (dragged_win && !shutdown_dialog_is_open()) {
             if (mouse_left_button) {
-                dragged_win->x = mouse_x - drag_offset_x;
-                dragged_win->y = mouse_y - drag_offset_y;
-
+                window_update_drag(dragged_win, mouse_x, mouse_y, 1920, 1080, 0, 45);
                 if (dragged_win->x + dragged_win->width < 50) dragged_win->x = 50 - dragged_win->width;
                 if (dragged_win->x > 1870) dragged_win->x = 1870;
-                if (dragged_win->y < 0) dragged_win->y = 0;
-                if (dragged_win->y > 1035) dragged_win->y = 1035;
                 needs_redraw = 1;
+                mouse_invalidate_save();
             } else {
+                window_end_drag(dragged_win);
                 dragged_win = 0;
             }
         }
 
+        int scrollbar_dirty_redraw = 0;
         if (!session_is_locked()) {
-            if (terminal_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button) ||
-                browser_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button)) {
+            if (terminal_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button)) {
+                vbe_mark_dirty(terminal_win.x - 4, terminal_win.y - 4,
+                               terminal_win.width + 8, terminal_win.height + 8);
                 needs_redraw = 1;
+                scrollbar_dirty_redraw = 1;
+                mouse_invalidate_save();
+            } else if (browser_handle_scrollbar_drag(mouse_x, mouse_y, mouse_left_button)) {
+                vbe_mark_dirty(browser_win.x - 4, browser_win.y - 4,
+                               browser_win.width + 8, browser_win.height + 8);
+                needs_redraw = 1;
+                scrollbar_dirty_redraw = 1;
+                mouse_invalidate_save();
             }
         }
         prev_mouse_left = mouse_left_button;
@@ -581,8 +637,14 @@ void kernel_main(unsigned int magic, void *mboot_info) {
                 }
                 session_draw_overlay();
             mouse_draw();
-            vbe_swap_buffers();
+            if (scrollbar_dirty_redraw) {
+                vbe_swap_dirty();
+            } else {
+                vbe_swap_buffers();
+            }
             needs_redraw = 0;
+            } else if (cursor_only_move && !dragged_win && !resizing_win && !mouse_left_button) {
+                mouse_update_fast();
             } else {
                 __asm__ volatile("pause");
             }

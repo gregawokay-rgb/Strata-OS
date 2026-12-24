@@ -74,11 +74,6 @@ extern void schedule(void);
 extern int fs_read_file(const char *filename, unsigned char *buffer, int max_size);
 extern int fs_write_file(const char *filename, const unsigned char *buffer, int size);
 
-static int is_valid_user_or_buf_ptr(uint64_t addr, uint64_t len) {
-    if (addr == 0ULL) return 0;
-    if (len > 0ULL && addr > UINT64_MAX - len) return 0;
-    return 1;
-}
 
 static void gdt_set_seg(gdt_entry64_t *e, uint8_t access, uint8_t flags) {
     e->limit_low = 0xFFFFU;
@@ -147,98 +142,7 @@ void syscall_init(void) {
 
 void syscall_handler(registers_t *regs) {
     if (!regs) return;
-
-    uint64_t num = regs->rax;
-    int64_t ret = -1;
-
-    switch (num) {
-        case SYS_EXIT: {
-            terminal_print("[Syscall] Process requested exit.\n");
-            schedule();
-            ret = 0;
-            break;
-        }
-        case SYS_WRITE: {
-            uint64_t fd = regs->rdi;
-            const char *buf = (const char *)(uintptr_t)regs->rsi;
-            uint64_t len = regs->rdx;
-
-            if ((fd == 1ULL || fd == 2ULL) && is_valid_user_or_buf_ptr(regs->rsi, len)) {
-                char tmp[128];
-                uint64_t written = 0;
-                while (written < len) {
-                    uint64_t chunk = len - written;
-                    if (chunk > sizeof(tmp) - 1U) chunk = sizeof(tmp) - 1U;
-                    for (uint64_t i = 0; i < chunk; i++) {
-                        tmp[i] = buf[written + i];
-                    }
-                    tmp[chunk] = '\0';
-                    terminal_print(tmp);
-                    written += chunk;
-                }
-                ret = (int64_t)written;
-            }
-            break;
-        }
-        case SYS_READ: {
-            if (regs->rdx == 0ULL || is_valid_user_or_buf_ptr(regs->rsi, regs->rdx)) {
-                ret = 0;
-            }
-            break;
-        }
-        case SYS_YIELD: {
-            schedule();
-            ret = 0;
-            break;
-        }
-        case SYS_GETPID: {
-            ret = 1;
-            break;
-        }
-        case SYS_READ_FILE: {
-            const char *path = (const char *)(uintptr_t)regs->rdi;
-            unsigned char *out = (unsigned char *)(uintptr_t)regs->rsi;
-            int max_sz = (int)regs->rdx;
-            if (path && max_sz > 0 && is_valid_user_or_buf_ptr(regs->rsi, (uint64_t)max_sz)) {
-                ret = fs_read_file(path, out, max_sz);
-            }
-            break;
-        }
-        case SYS_WRITE_FILE: {
-            const char *path = (const char *)(uintptr_t)regs->rdi;
-            const unsigned char *in = (const unsigned char *)(uintptr_t)regs->rsi;
-            int sz = (int)regs->rdx;
-            if (path && sz >= 0 && is_valid_user_or_buf_ptr(regs->rsi, (uint64_t)sz)) {
-                ret = fs_write_file(path, in, sz);
-            }
-            break;
-        }
-        case SYS_IPC_SEND: {
-            int dest_pid = (int)regs->rdi;
-            uint32_t msg_type = (uint32_t)regs->rsi;
-            const void *buf = (const void *)(uintptr_t)regs->rdx;
-            size_t len = (size_t)regs->rcx;
-            if (len <= IPC_MSG_MAX_BYTES && (len == 0U || is_valid_user_or_buf_ptr(regs->rdx, len))) {
-                ret = ipc_send(dest_pid, 1, msg_type, buf, len);
-            }
-            break;
-        }
-        case SYS_IPC_RECV: {
-            int target_pid = (int)regs->rdi;
-            ipc_msg_t *out_msg = (ipc_msg_t *)(uintptr_t)regs->rsi;
-            if (is_valid_user_or_buf_ptr(regs->rsi, sizeof(ipc_msg_t))) {
-                ret = ipc_recv(target_pid, out_msg);
-            }
-            break;
-        }
-        default: {
-            terminal_print("[Syscall] Unknown syscall number.\n");
-            ret = -1;
-            break;
-        }
-    }
-
-    regs->rax = (uint64_t)ret;
+    syscall_dispatch(regs);
 }
 
 void usermode_enter(uint64_t entry_rip, uint64_t user_rsp) {

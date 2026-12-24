@@ -8,6 +8,8 @@ extern void session_lock(void);
 #include "../include/gui.h"
 #include "../include/shell.h"
 #include "../include/terminal.h"
+#include "../include/strata_vtx.h"
+#include "../include/strat_term.h"
 #include "../include/usb.h"
 #include "../include/fat.h"
 #include "../include/process.h"
@@ -271,7 +273,89 @@ void desktop_draw_icons(void);
 
 int fs_get_file_count(void);
 
+static StrataVmResources g_strata_vm_res;
+
+static void strata_run_guest_hello_demo(StrataVmResources *res) {
+    /* Writes "VM\n" to port 0xE9 (out %al, %dx with dx=0xe9, al='V','M','\n') then hlt */
+    static const uint8_t guest_stub[] = {
+        0x66, 0xBA, 0xE9, 0x00,       /* mov $0xe9, %dx */
+        0xB0, 'V',                    /* mov $'V', %al */
+        0xEE,                         /* out %al, (%dx) */
+        0xB0, 'M',                    /* mov $'M', %al */
+        0xEE,                         /* out %al, (%dx) */
+        0xB0, '\n',                   /* mov $'\n', %al */
+        0xEE,                         /* out %al, (%dx) */
+        0xF4                          /* hlt */
+    };
+    strata_vtx_run_vm_loop(res, guest_stub, sizeof(guest_stub), 64);
+}
+
+static void strata_run_guest_cpuid_test(StrataVmResources *res) {
+    /* xor %eax, %eax (31 C0) ; cpuid (0F A2) ; mov $0xe9, %dx (66 BA E9 00) ;
+       mov $'K', %al (B0 4B) ; out %al, (%dx) (EE) ; hlt (F4) */
+    static const uint8_t cpuid_guest[] = {
+        0x31, 0xC0,
+        0x0F, 0xA2,
+        0x66, 0xBA, 0xE9, 0x00,
+        0xB0, 'K',
+        0xEE,
+        0xF4
+    };
+    strata_vtx_run_vm_loop(res, cpuid_guest, sizeof(cpuid_guest), 64);
+}
+
 void shell_execute(const char *cmd) {
+    if (strcmp_custom(cmd, "vmdump") == 0) {
+        strata_vtx_dump_vmcs_state(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vmtest_cpuid") == 0) {
+        if (!g_strata_vm_res.allocated) {
+            strata_vtx_alloc_vm_resources(&g_strata_vm_res, 64ULL * 4096ULL);
+        }
+        strata_run_guest_cpuid_test(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vmboot") == 0) {
+        if (!g_strata_vm_res.allocated) {
+            strata_vtx_alloc_vm_resources(&g_strata_vm_res, 64ULL * 4096ULL);
+        }
+        strata_run_guest_hello_demo(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vmalloc") == 0) {
+        strata_vtx_alloc_vm_resources(&g_strata_vm_res, 64ULL * 4096ULL);
+        strata_vtx_print_resources(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vminfo") == 0) {
+        strata_vtx_print_resources(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vmfree") == 0) {
+        strata_vtx_free_vm_resources(&g_strata_vm_res);
+        return;
+    }
+    if (strcmp_custom(cmd, "vmrun_vtx") == 0) {
+        /* removed */
+        return;
+    }
+    if (strcmp_custom(cmd, "vmxon") == 0) {
+        /* removed */
+        return;
+    }
+    if (strcmp_custom(cmd, "vmxoff") == 0) {
+        /* removed */
+        return;
+    }
+    if (strcmp_custom(cmd, "vtxprobe") == 0) {
+        strata_vtx_print_report();
+        return;
+    }
+    if (strcmp_custom(cmd, "strat") == 0 || strcmp_custom(cmd, "stratanium") == 0) {
+        strat_term_enter();
+        return;
+    }
     if (cmd[0] == '\0') return;
     if (strncmp_custom(cmd, "strata ", 7) == 0 || strncmp_custom(cmd, "STRATA ", 7) == 0) {
         const char *sub = &cmd[7];
@@ -897,6 +981,10 @@ void shell_execute(const char *cmd) {
 }
 
 void shell_handle_char(char c) {
+    if (strat_term_is_active()) {
+        strat_term_handle_char(c);
+        return;
+    }
     if (c == '\n' || c == '\r') {
         terminal_print("\n");
         cmd_buffer[cmd_len] = '\0';

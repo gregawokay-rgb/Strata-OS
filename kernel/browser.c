@@ -4,6 +4,30 @@
 #include "../include/http.h"
 #include "../include/sound.h"
 #include "terminal.h"
+static void browser_fill_rounded(uint32_t *fb, uint32_t pitch, int x0, int y0, int w, int h, int r,
+                                 int cx0, int cy0, int cx1, int cy1, uint32_t col) {
+    if (w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    int r2 = r * r;
+    for (int dy = 0; dy < h; dy++) {
+        int py = y0 + dy;
+        if (py < cy0 || py >= cy1 || py < 0 || py >= 1080) continue;
+        for (int dx = 0; dx < w; dx++) {
+            int px = x0 + dx;
+            if (px < cx0 || px >= cx1 || px < 0 || px >= 1920) continue;
+            int rx = 0;
+            if (dx < r) rx = r - dx;
+            else if (dx >= w - r) rx = dx - (w - 1 - r);
+            int ry = 0;
+            if (dy < r) ry = r - dy;
+            else if (dy >= h - r) ry = dy - (h - 1 - r);
+            if (rx > 0 && ry > 0 && (rx * rx + ry * ry) > r2) continue;
+            fb[(size_t)py * pitch + (size_t)px] = col;
+        }
+    }
+}
+
 
 #define MAX_HTML_ITEMS 512
 #define MAX_ITEM_TEXT  160
@@ -851,7 +875,7 @@ static void browser_fetch_current_url(void) {
 }
 void browser_init(void) {
     if (!browser_initialized) {
-        window_create(&browser_win, 180, 120, 680, 440, "Strata Browser");
+        window_create(&browser_win, 180, 120, 680, 440, "Strata OS Browser");
         browser_win.visible = 0;
         browser_win.minimized = 0;
         parse_html_document(
@@ -860,6 +884,82 @@ void browser_init(void) {
             page_text, (int)sizeof(page_text));
         browser_initialized = 1;
     }
+}
+
+static void browser_blend_rect(uint32_t *fb, uint32_t pitch, int x, int y, int w, int h,
+                               int clip_x0, int clip_y0, int clip_x1, int clip_y1,
+                               uint32_t color, uint8_t alpha) {
+    if (!fb || w <= 0 || h <= 0) return;
+    int x0 = x < clip_x0 ? clip_x0 : x;
+    int y0 = y < clip_y0 ? clip_y0 : y;
+    int x1 = (x + w) > clip_x1 ? clip_x1 : (x + w);
+    int y1 = (y + h) > clip_y1 ? clip_y1 : (y + h);
+    if (x0 >= x1 || y0 >= y1) return;
+    for (int py = y0; py < y1; py++) {
+        if (py < 0 || py >= 1080) continue;
+        uint32_t *row = fb + (size_t)py * pitch;
+        for (int px = x0; px < x1; px++) {
+            if (px < 0 || px >= 1920) continue;
+            row[px] = vbe_blend_pixel(color, row[px], alpha);
+        }
+    }
+}
+
+static int browser_str_width_1x(const char *s) {
+    if (!s) return 0;
+    int n = 0;
+    while (s[n] != '\0') n++;
+    return n > 0 ? (n * 7 - 1) : 0;
+}
+
+static void browser_draw_fitted_pill(uint32_t *fb, uint32_t pitch, int x, int y, int h,
+                                     const char *label, uint32_t fill_col, uint32_t rim_col,
+                                     uint32_t text_col, uint8_t alpha,
+                                     int cx0, int cy0, int cx1, int cy1) {
+    int pad_x = 8;
+    int w = browser_str_width_1x(label) + pad_x * 2;
+    if (w < 20) w = 20;
+    int r = h / 2;
+    if (r < 4) r = 4;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    int r2 = r * r;
+    int outer2 = (r + 1) * (r + 1);
+
+    for (int dy = 0; dy < h; dy++) {
+        int py = y + dy;
+        if (py < cy0 || py >= cy1 || py < 0 || py >= 1080) continue;
+        uint32_t *row = fb + (size_t)py * pitch;
+        for (int dx = 0; dx < w; dx++) {
+            int px = x + dx;
+            if (px < cx0 || px >= cx1 || px < 0 || px >= 1920) continue;
+            int cx = 0;
+            if (dx < r) cx = r - dx;
+            else if (dx >= w - r) cx = dx - (w - 1 - r);
+            int cy = 0;
+            if (dy < r) cy = r - dy;
+            else if (dy >= h - r) cy = dy - (h - 1 - r);
+            if (cx > 0 && cy > 0) {
+                int d2 = cx * cx + cy * cy;
+                if (d2 > outer2) continue;
+                if (d2 > r2) {
+                    row[px] = vbe_blend_pixel(rim_col, row[px], 150);
+                    continue;
+                }
+            }
+            uint32_t col = fill_col;
+            uint8_t a = alpha;
+            if (py == y || py == y + h - 1 || px == x || px == x + w - 1) {
+                col = rim_col;
+                a = 200;
+            }
+            row[px] = vbe_blend_pixel(col, row[px], a);
+        }
+    }
+
+    int text_y = y + (h - 7) / 2;
+    if (text_y < y + 2) text_y = y + 2;
+    draw_str_clip(fb, pitch, x + pad_x, text_y, label, text_col, cx0, cy0, cx1, cy1);
 }
 
 static int browser_visible_height(void);
@@ -884,30 +984,37 @@ void browser_render_content(void) {
     int cx1 = wx + ww - 6;
     int cy1 = wy + wh - 6;
 
-    /* Background */
-    fill_rect_clip(fb, pitch, cx0, cy0, cx1 - cx0, cy1 - cy0, cx0, cy0, cx1, cy1, 0x0F172A);
+    /* Frosted dark-slate glass backdrop + cyan trim */
+    browser_blend_rect(fb, pitch, cx0, cy0, cx1 - cx0, cy1 - cy0, cx0, cy0, cx1, cy1, 0x0F172A, 215);
 
     /* Address bar + Go button */
     int bar_y = cy0 + 6;
     int go_w = 54;
     int bar_w = (cx1 - cx0) - go_w - 20;
-    fill_rect_clip(fb, pitch, cx0 + 6, bar_y, bar_w, 24, cx0, cy0, cx1, cy1, 0x1E293B);
-    draw_str_clip(fb, pitch, cx0 + 12, bar_y + 8, url_input, 0xF8FAFC, cx0 + 8, cy0, cx0 + 6 + bar_w - 6, cy1);
+    browser_fill_rounded(fb, pitch, cx0 + 6, bar_y, bar_w, 24, 10, cx0, cy0, cx1, cy1, 0x1E293B);
+    draw_str_clip(fb, pitch, cx0 + 14, bar_y + 8, url_input, 0xF8FAFC, cx0 + 10, cy0, cx0 + 6 + bar_w - 8, cy1);
 
     int go_x = cx0 + 12 + bar_w;
-    fill_rect_clip(fb, pitch, go_x, bar_y, go_w, 24, cx0, cy0, cx1, cy1, 0x0284C7);
-    draw_str_clip(fb, pitch, go_x + 18, bar_y + 8, "Go", 0xFFFFFF, cx0, cy0, cx1, cy1);
+    browser_fill_rounded(fb, pitch, go_x, bar_y, go_w, 24, 11, cx0, cy0, cx1, cy1, 0x0284C7);
+    draw_str_clip(fb, pitch, go_x + 18, bar_y + 8, "Go", 0xF8FAFC, cx0, cy0, cx1, cy1);
 
-    /* Status line */
-    int st_y = bar_y + 30;
-    draw_str_clip(fb, pitch, cx0 + 8, st_y, status_line, 0x38BDF8, cx0, cy0, cx1 - 90, cy1);
-    draw_str_clip(fb, pitch, cx1 - 88, st_y, "[Up/Dn]", 0x94A3B8, cx0, cy0, cx1, cy1);
+    /* Status line + text-fitted scroll pill */
+    int st_y = bar_y + 29;
+    browser_blend_rect(fb, pitch, cx0 + 6, st_y - 1, cx1 - cx0 - 12, 18, cx0, cy0, cx1, cy1, 0x1E293B, 145);
+    browser_blend_rect(fb, pitch, cx0 + 6, st_y + 16, cx1 - cx0 - 12, 1, cx0, cy0, cx1, cy1, 0x38BDF8, 120);
+    const char *hint_lbl = "[Up/Dn]";
+    int hint_w = browser_str_width_1x(hint_lbl) + 16;
+    int hint_x = cx1 - 8 - hint_w;
+    if (hint_x < cx0 + 140) hint_x = cx0 + 140;
+    draw_str_clip(fb, pitch, cx0 + 12, st_y + 4, status_line, 0x38BDF8, cx0, cy0, hint_x - 6, cy1);
+    browser_draw_fitted_pill(fb, pitch, hint_x, st_y, 15, hint_lbl,
+                             0x0F172A, 0x38BDF8, 0xBAE6FD, 210, cx0, cy0, cx1, cy1);
 
     /* HTML document pane */
-    int body_top = st_y + 16;
+    int body_top = st_y + 20;
     int body_bot = cy1 - 6;
-    fill_rect_clip(fb, pitch, cx0 + 6, body_top, cx1 - cx0 - 12, body_bot - body_top,
-                   cx0, cy0, cx1, cy1, 0xFFFFFF);
+    browser_fill_rounded(fb, pitch, cx0 + 6, body_top, cx1 - cx0 - 12, body_bot - body_top, 10,
+                         cx0, cy0, cx1, cy1, 0x111827);
 
     int pane_left = cx0 + 12;
     int pane_right = cx1 - 24;
@@ -952,6 +1059,14 @@ void browser_render_content(void) {
             continue;
         }
 
+        uint32_t item_col = it->color;
+        if (item_col == 0x000000 ||
+            (((item_col & 0xFF) < 0x48) &&
+             (((item_col >> 8) & 0xFF) < 0x48) &&
+             (((item_col >> 16) & 0xFF) < 0x48))) {
+            item_col = (it->kind == ITEM_H1 || it->kind == ITEM_H2) ? 0x38BDF8 : 0xE2E8F0;
+        }
+
         int scale = (it->kind == ITEM_H1) ? 2 : 1;
         int char_adv = 7 * scale;
         int line_h = (it->kind == ITEM_H1) ? 18 : ((it->kind == ITEM_H2) ? 14 : 11);
@@ -965,7 +1080,7 @@ void browser_render_content(void) {
                 if (col == 0) { c++; continue; }
                 if (col >= max_cols) { line_y += line_h; col = 0; c++; continue; }
                 draw_char_scaled_clip(fb, pitch, x0 + col * char_adv, line_y, scale,
-                                      ' ', it->color,
+                                      ' ', item_col,
                                       pane_left, body_top + 4, pane_right, body_bot - 4);
                 col++; c++; continue;
             }
@@ -978,7 +1093,7 @@ void browser_render_content(void) {
             for (int k = 0; k < wlen; k++) {
                 if (col >= max_cols) { line_y += line_h; col = 0; }
                 draw_char_scaled_clip(fb, pitch, x0 + col * char_adv, line_y, scale,
-                                      it->text[c + k], it->color,
+                                      it->text[c + k], item_col,
                                       pane_left, body_top + 4, pane_right, body_bot - 4);
                 col++;
             }

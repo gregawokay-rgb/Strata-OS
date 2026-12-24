@@ -66,10 +66,43 @@ void vbe_copy_rect(int x, int y, int w, int h) {
     for (int py = y0; py < y1; py++) {
         const uint32_t *src_row = &back_buffer[(size_t)py * pitch + (size_t)x0];
         volatile uint32_t *dst_row = &hardware_fb[(size_t)py * pitch + (size_t)x0];
-        for (size_t i = 0; i < span; i++) {
+        size_t i = 0;
+        if ((((uintptr_t)dst_row & 7u) == 0u) && (((uintptr_t)src_row & 7u) == 0u)) {
+            volatile uint64_t *dst64 = (volatile uint64_t *)dst_row;
+            const uint64_t *src64 = (const uint64_t *)src_row;
+            size_t pairs = span / 2;
+            for (size_t k = 0; k < pairs; k++) {
+                dst64[k] = src64[k];
+            }
+            i = pairs * 2;
+        }
+        for (; i < span; i++) {
             dst_row[i] = src_row[i];
         }
     }
+}
+
+
+static int vbe_dirty_y0 = 1080;
+static int vbe_dirty_y1 = 0;
+
+void vbe_mark_dirty(int x, int y, int w, int h) {
+    (void)x;
+    (void)w;
+    if (w <= 0 || h <= 0) return;
+    int y0 = y < 0 ? 0 : y;
+    int y1 = (y + h) > 1080 ? 1080 : (y + h);
+    if (y0 >= y1) return;
+    if (y0 < vbe_dirty_y0) vbe_dirty_y0 = y0;
+    if (y1 > vbe_dirty_y1) vbe_dirty_y1 = y1;
+}
+
+void vbe_swap_dirty(void) {
+    if (!hardware_fb) return;
+    if (vbe_dirty_y0 >= vbe_dirty_y1) return;
+    vbe_copy_rect(0, vbe_dirty_y0, 1920, vbe_dirty_y1 - vbe_dirty_y0);
+    vbe_dirty_y0 = 1080;
+    vbe_dirty_y1 = 0;
 }
 
 void vbe_swap_buffers(void) {
@@ -196,32 +229,37 @@ int vbe_draw_smooth_text(
     if (clip_x2 > 1920) clip_x2 = 1920;
     if (clip_y2 > 1080) clip_y2 = 1080;
 
-    unsigned char uc = (unsigned char)c;
-    if (uc >= 32 && uc <= 126) {
-        int idx = (int)uc - 32;
-        for (int row = 0; row < TTF_GLYPH_H; row++) {
-            for (int col = 0; col < TTF_GLYPH_W; col++) {
-                uint8_t alpha = sharpen_alpha(ttf_alpha_table[idx][row][col]);
-                if (alpha == 0) continue;
+      unsigned char uc = (unsigned char)c;
+      if (uc >= 32 && uc <= 126) {
+          int idx = (int)uc - 32;
+          for (int row = 0; row < TTF_GLYPH_H; row++) {
+              int y0 = cy + row * scale;
+              if (y0 >= clip_y2 || y0 + scale <= clip_y1) continue;
+              int sy_start = (y0 < clip_y1) ? (clip_y1 - y0) : 0;
+              int sy_end = (y0 + scale > clip_y2) ? (clip_y2 - y0) : scale;
 
-                for (int sy = 0; sy < scale; sy++) {
-                    int py = cy + row * scale + sy;
-                    if (py < clip_y1 || py >= clip_y2) continue;
+              for (int col = 0; col < TTF_GLYPH_W; col++) {
+                  uint8_t alpha = sharpen_alpha(ttf_alpha_table[idx][row][col]);
+                  if (alpha == 0) continue;
 
-                    for (int sx = 0; sx < scale; sx++) {
-                        int px = cx + col * scale + sx;
-                        if (px < clip_x1 || px >= clip_x2) continue;
+                  int x0 = cx + col * scale;
+                  if (x0 >= clip_x2 || x0 + scale <= clip_x1) continue;
+                  int sx_start = (x0 < clip_x1) ? (clip_x1 - x0) : 0;
+                  int sx_end = (x0 + scale > clip_x2) ? (clip_x2 - x0) : scale;
 
-                        uint32_t *dst = &fb[(uint32_t)py * pitch + (uint32_t)px];
-                        *dst = vbe_blend_pixel(fg, *dst, alpha);
-                    }
-                }
-            }
-        }
-        return ttf_glyph_advance(uc, scale);
-    }
+                  for (int sy = sy_start; sy < sy_end; sy++) {
+                      uint32_t *dst_row = &fb[(size_t)(y0 + sy) * pitch];
+                      for (int sx = sx_start; sx < sx_end; sx++) {
+                          int px = x0 + sx;
+                          dst_row[px] = vbe_blend_pixel(fg, dst_row[px], alpha);
+                      }
+                  }
+              }
+          }
+          return ttf_glyph_advance(uc, scale);
+      }
 
-    return 6 * scale;
+      return 6 * scale;
 }
 
 int vbe_draw_smooth_string(
@@ -263,9 +301,11 @@ int vbe_draw_term_text(
     if (uc >= 32 && uc <= 126) {
         int idx = (int)uc - 32;
         int max_col = -1;
+        uint32_t solid_fg = 0xFF000000U | (fg & 0x00FFFFFFU);
         for (int row = 0; row < TTF_TERM_GLYPH_H; row++) {
             int py = cy + row;
             if (py < clip_y1 || py >= clip_y2) continue;
+            uint32_t *dst_row = fb + (uint32_t)py * pitch;
 
             for (int col = 0; col < TTF_TERM_GLYPH_W; col++) {
                 uint8_t alpha = sharpen_alpha(ttf_term_alpha_table[idx][row][col]);
@@ -275,8 +315,12 @@ int vbe_draw_term_text(
                 int px = cx + col;
                 if (px < clip_x1 || px >= clip_x2) continue;
 
-                uint32_t *dst = &fb[(uint32_t)py * pitch + (uint32_t)px];
-                *dst = vbe_blend_pixel(fg, *dst, alpha);
+                uint32_t *dst = &dst_row[(uint32_t)px];
+                if (alpha >= 250U) {
+                    *dst = solid_fg;
+                } else {
+                    *dst = vbe_blend_pixel(fg, *dst, alpha);
+                }
             }
         }
         return (max_col < 0) ? 5 : (max_col + 3);

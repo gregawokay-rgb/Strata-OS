@@ -20,7 +20,9 @@ typedef int64_t  Elf64_Sxword;
 #define ELFDATA2LSB   1
 #define EV_CURRENT    1
 #define ET_EXEC       2
+#ifndef EM_X86_64
 #define EM_X86_64     62
+#endif
 
 #define PT_NULL       0U
 #define PT_LOAD       1U
